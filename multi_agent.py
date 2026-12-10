@@ -1,0 +1,44 @@
+"""CLI runner for the HAMED AI multi-agent team."""
+import argparse
+import asyncio
+import json
+import sys
+
+from core.multi_agent import get_recent_runs, run_team_task
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="HAMED AI parallel multi-agent runner")
+    parser.add_argument("request", nargs="*", help="Task for the agent team")
+    parser.add_argument("--history", action="store_true", help="Show recent runs")
+    args = parser.parse_args()
+    if args.history:
+        print(json.dumps(get_recent_runs(), ensure_ascii=False, indent=2))
+        return 0
+    request = " ".join(args.request).strip() or input("درخواست تیم چندایجنتی: ").strip()
+    if not request:
+        print("درخواست خالی است.", file=sys.stderr)
+        return 2
+    try:
+        result = asyncio.run(run_team_task(request))
+    except KeyboardInterrupt:
+        print("\nاجرای مأموریت متوقف شد.")
+        return 130
+    except Exception as exc:
+        print(f"خطا: {exc}", file=sys.stderr)
+        return 1
+    print("\n" + "=" * 58)
+    print("گزارش تیم چندایجنتی")
+    print("=" * 58)
+    print(f"شناسه: {result['run_id']}")
+    print(f"وضعیت: {result['status']}")
+    print(f"ایجنت‌های موفق: {result['successful_agents']}")
+    print(f"ایجنت‌های ناموفق: {result['failed_agents']}")
+    print("\nگزارش نهایی:\n")
+    print(result["report"])
+    for item in result["results"]:
+        if item["status"] == "error":
+            print(f"\nخطای {item['agent_id']}: {item['error']}")
+    return 0 if result["status"] == "completed" else 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())
