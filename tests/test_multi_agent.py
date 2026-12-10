@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core import multi_agent as ma
+from core.repository_intelligence import collect_repository_context
 
 
 class MultiAgentTests(unittest.IsolatedAsyncioTestCase):
@@ -112,6 +113,30 @@ class MultiAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["synthesis_status"], "failed_after_2_attempts")
         self.assertIn("agent output", result["report"])
         self.assertEqual(result["synthesis_attempts"], 2)
+
+
+    def test_repository_scan_excludes_secrets_and_redacts_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "core").mkdir()
+            (root / "memory").mkdir()
+            (root / "README.md").write_text("# Project\\nSafe documentation", encoding="utf-8")
+            (root / "core" / "sample.py").write_text(
+                'API_KEY = "very-secret-value"\\nprint("safe")', encoding="utf-8"
+            )
+            (root / ".env").write_text("AI_API_KEY=do-not-read", encoding="utf-8")
+            (root / "memory" / "private.py").write_text("private data", encoding="utf-8")
+
+            result = collect_repository_context(root)
+
+            self.assertTrue(result["available"])
+            self.assertIn("README.md", result["included_files"])
+            self.assertIn("core/sample.py", result["included_files"])
+            self.assertNotIn(".env", result["tree"])
+            self.assertNotIn("memory/private.py", result["tree"])
+            self.assertNotIn("very-secret-value", result["evidence"])
+            self.assertNotIn("do-not-read", result["evidence"])
+            self.assertIn("[REDACTED]", result["evidence"])
 
 
 if __name__ == "__main__":
