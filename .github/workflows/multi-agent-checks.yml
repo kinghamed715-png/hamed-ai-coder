@@ -17,6 +17,6 @@ jobs:
       - name: Install multi-agent dependencies
         run: python -m pip install requests python-dotenv
       - name: Compile multi-agent modules
-        run: python -m py_compile core/multi_agent.py multi_agent.py tests/test_multi_agent.py
+        run: python -m py_compile core/multi_agent.py core/repository_intelligence.py multi_agent.py tests/test_multi_agent.py
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
