@@ -33,12 +33,14 @@ def main() -> int:
     print(f"وضعیت: {result['status']}")
     print(f"ایجنت‌های موفق: {result['successful_agents']}")
     print(f"ایجنت‌های ناموفق: {result['failed_agents']}")
+    print(f"وضعیت جمع‌بندی مدیر مرکزی: {result['synthesis_status']}")
+    print(f"تعداد تلاش جمع‌بندی: {result['synthesis_attempts']}")
     print("\nگزارش نهایی:\n")
     print(result["report"])
     for item in result["results"]:
         if item["status"] == "error":
             print(f"\nخطای {item['agent_id']}: {item['error']}")
-    return 0 if result["status"] == "completed" else 1
+    return 0 if result["status"] in {"completed", "completed_with_warnings"} else 1
 
 if __name__ == "__main__":
     raise SystemExit(main())
