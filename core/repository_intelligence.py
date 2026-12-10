@@ -30,9 +30,12 @@ PRIORITY_NAMES = {
 }
 
 _SECRET_PATTERNS = [
-    re.compile(r"(?i)(api[_-]?key|access[_-]?token|secret|password|passwd)\\s*([=:])\\s*(['\\"]?)[^\\s,'\\"]+"),
-    re.compile(r"(?i)(authorization\\s*:\\s*bearer)\\s+[^\\s'\\"]+"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
+    (re.compile(r"(?i)(api[_-]?key|access[_-]?token|secret|password|passwd)\s*([=:])\s*([^\s,;]+)"),
+     lambda m: m.group(1) + m.group(2) + "[REDACTED]"),
+    (re.compile(r"(?i)(authorization\s*:\s*bearer)\s+\S+"),
+     lambda m: m.group(1) + " [REDACTED]"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
+     lambda m: "[REDACTED PRIVATE KEY]"),
 ]
 
 
@@ -50,8 +53,8 @@ def _is_sensitive_path(path: Path) -> bool:
 
 def _redact(text: str) -> str:
     cleaned = text
-    for pattern in _SECRET_PATTERNS:
-        cleaned = pattern.sub(lambda m: (m.group(1) + m.group(2) + " [REDACTED]") if m.lastindex and m.lastindex >= 2 else "[REDACTED PRIVATE KEY]", cleaned)
+    for pattern, replacement in _SECRET_PATTERNS:
+        cleaned = pattern.sub(replacement, cleaned)
     return cleaned
 
 
@@ -71,8 +74,6 @@ def collect_repository_context(root: Path | str | None = None) -> dict[str, obje
             if path.is_symlink():
                 continue
             if path.is_dir():
-                if path.name.lower() in SKIP_DIRS:
-                    continue
                 continue
             if not path.is_file() or _is_sensitive_path(rel):
                 continue
@@ -109,7 +110,7 @@ def collect_repository_context(root: Path | str | None = None) -> dict[str, obje
         snippet = snippet[:remaining]
         if not snippet:
             break
-        excerpts.append(f"===== FILE: {rel.as_posix()} =====\\n{snippet}")
+        excerpts.append(f"===== FILE: {rel.as_posix()} =====\n{snippet}")
         included.append(rel.as_posix())
         used += len(snippet)
 
@@ -117,7 +118,7 @@ def collect_repository_context(root: Path | str | None = None) -> dict[str, obje
         "available": True,
         "file_count": total_seen,
         "included_files": included,
-        "tree": "\\n".join(tree),
-        "evidence": "\\n\\n".join(excerpts),
+        "tree": "\n".join(tree),
+        "evidence": "\n\n".join(excerpts),
         "warning": "فقط فایل‌های متنی مجاز و محدودشده خوانده شدند؛ فایل‌های محرمانه، محیطی، پایگاه‌داده و خروجی‌های ساخت عمداً حذف شدند.",
     }
