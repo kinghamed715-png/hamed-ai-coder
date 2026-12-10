@@ -115,6 +115,35 @@ class MultiAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["synthesis_attempts"], 2)
 
 
+    async def test_repository_evidence_is_passed_to_agents(self):
+        captured_messages = []
+
+        async def fake_model(messages, temperature=0.2):
+            captured_messages.append(messages[-1]["content"])
+            return "evidence-based output"
+
+        async def fake_plan(_):
+            return {"goal": "inspect repository", "agent_ids": ["engineer"], "shared_context": ""}
+
+        repository_data = {
+            "available": True,
+            "file_count": 2,
+            "included_files": ["README.md", "core/sample.py"],
+            "tree": "README.md\ncore/sample.py",
+            "evidence": "===== FILE: core/sample.py =====\nprint('hello')",
+            "warning": "test scan",
+        }
+
+        with patch.object(ma, "_plan", fake_plan), \
+             patch.object(ma, "_call_model", fake_model), \
+             patch.object(ma, "collect_repository_context", return_value=repository_data):
+            result = await ma.run_team_task("inspect this repository")
+
+        self.assertIn("core/sample.py", captured_messages[0])
+        self.assertIn("print('hello')", captured_messages[0])
+        self.assertEqual(result["repository_context"]["file_count"], 2)
+        self.assertEqual(result["repository_context"]["included_files"], ["README.md", "core/sample.py"])
+
     def test_repository_scan_excludes_secrets_and_redacts_credentials(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
