@@ -178,14 +178,14 @@ async def run_team_task(user_request: str) -> dict[str, Any]:
             "منبع، آمار یا آزمایش تأییدنشده نساز. موارد نامطمئن را صریحاً نامطمئن اعلام کن. "
             "پاسخ را در بخش‌های خلاصه، توافق‌ها و اختلاف‌ها، پیشنهاد اولویت‌دار، ریسک‌ها و اقدام بعدی بنویس."
         )
-        full_evidence = "\\n\\n".join(
-            f"### {item.agent_id}\\n{item.output}" for item in successful
+        full_evidence = "\n\n".join(
+            f"### {item.agent_id}\n{item.output}" for item in successful
         )
         # Retry once with compacted evidence after a transient or context-size failure.
         for attempt in range(2):
             synthesis_attempts = attempt + 1
-            evidence = full_evidence if attempt == 0 else "\\n\\n".join(
-                f"### {item.agent_id}\\n{item.output[:3500]}" for item in successful
+            evidence = full_evidence if attempt == 0 else "\n\n".join(
+                f"### {item.agent_id}\n{item.output[:3500]}" for item in successful
             )
             try:
                 report = await _call_model([
@@ -193,8 +193,8 @@ async def run_team_task(user_request: str) -> dict[str, Any]:
                     {"role": "user", "content":
                         "نتایج ایجنت‌ها را ادغام کن. تناقض‌ها را مشخص کن و پیشنهادهای نامتناسب با "
                         "محدودیت‌های واقعی پروژه را اولویت پایین بده. ادعای بدون منبع را تأییدنشده "
-                        "علامت بزن. کار انجام‌نشده را انجام‌شده معرفی نکن.\\n\\n"
-                        f"درخواست:\\n{request_text}\\n\\nنتایج:\\n{evidence}"},
+                        "علامت بزن. کار انجام‌نشده را انجام‌شده معرفی نکن.\n\n"
+                        f"درخواست:\n{request_text}\n\nنتایج:\n{evidence}"},
                 ])
                 synthesis_error = None
                 break
@@ -203,7 +203,7 @@ async def run_team_task(user_request: str) -> dict[str, Any]:
         if synthesis_error is not None:
             report = (
                 "جمع‌بندی مدیر مرکزی پس از دو تلاش ناموفق انجام نشد. "
-                "خروجی ایجنت‌های موفق برای بررسی دستی در ادامه آمده است:\\n\\n"
+                "خروجی ایجنت‌های موفق برای بررسی دستی در ادامه آمده است:\n\n"
                 + full_evidence
             )
         synthesis_status = "success" if synthesis_error is None else "failed_after_2_attempts"
