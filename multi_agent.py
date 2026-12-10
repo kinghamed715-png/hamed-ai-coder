@@ -35,6 +35,11 @@ def main() -> int:
     print(f"ایجنت‌های ناموفق: {result['failed_agents']}")
     print(f"وضعیت جمع‌بندی مدیر مرکزی: {result['synthesis_status']}")
     print(f"تعداد تلاش جمع‌بندی: {result['synthesis_attempts']}")
+    repo_info = result.get("repository_context", {})
+    print(f"فایل‌های متنی شناسایی‌شده در مخزن: {repo_info.get('file_count', 0)}")
+    print(f"فایل‌های ارسال‌شده به ایجنت‌ها: {len(repo_info.get('included_files', []))}")
+    if repo_info.get("warning"):
+        print(f"محدودیت اسکن: {repo_info['warning']}")
     if result.get("synthesis_error"):
         print(f"علت شکست جمع‌بندی: {result['synthesis_error']}")
     print("\nگزارش نهایی:\n")
