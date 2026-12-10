@@ -1,41 +1,85 @@
-# راهنمای تیم چندایجنتی HAMED AI
+# راه‌اندازی هسته چندایجنتی در Termux
 
-این قابلیت به‌صورت افزونه‌ای مستقل اضافه شده و فایل‌های قبلی دست‌کاری یا حذف نمی‌شوند.
+این هسته برای اجرا روی گوشی اندرویدی با Termux طراحی شده است. VPS لازم نیست.
+GitHub فقط برای نگهداری کد و اجرای بررسی‌های CI استفاده می‌شود؛ خود ایجنت‌ها روی گوشی اجرا می‌شوند.
 
-## معماری
-- مدیر مرکزی: برنامه‌ریزی، انتخاب ایجنت‌ها و ادغام نتایج
-- محقق: بررسی شواهد و اطلاعات
-- مهندس: طراحی فنی و برنامه‌نویسی
-- تحلیلگر: تحلیل گزینه‌ها و ریسک‌ها
-- بازرس کیفیت: یافتن تناقض و ایراد
-- مدیر پروژه: برنامه‌ریزی مراحل و معیار تکمیل
+## ۱. دریافت پروژه
 
-ایجنت‌های انتخاب‌شده هم‌زمان اجرا می‌شوند. سقف پیش‌فرض هم‌زمانی ۴ و حداکثر مجاز ۸ است.
+اگر پروژه را قبلاً در Termux داری:
 
-## تنظیمات محیطی
-از همان وابستگی‌های نصب‌شده در HAMED AI CODER استفاده می‌شود: requests و python-dotenv.
+```bash
+cd ~/hamed-ai-coder
+git fetch origin
+git checkout feature/multi-agent-core
+git pull origin feature/multi-agent-core
+```
 
-در فایل محلی .env:
-    AI_PROVIDER=groq
-    AI_API_KEY=YOUR_GROQ_API_KEY
-    AI_MODEL=openai/gpt-oss-120b
-    AGENT_MAX_PARALLEL=4
-    AGENT_TIMEOUT=120
+اگر هنوز پروژه را دریافت نکرده‌ای:
 
-کلید واقعی را در GitHub یا کد قرار نده.
+```bash
+pkg update -y
+pkg install -y git python
+git clone https://github.com/kinghamed715-png/hamed-ai-coder.git
+cd hamed-ai-coder
+git checkout feature/multi-agent-core
+```
 
-## اجرا در Termux
-از پوشه اصلی پروژه:
-    python multi_agent.py "برای پروژه من برنامه اجرایی تهیه کن"
+## ۲. نصب وابستگی‌ها
 
-نمایش مأموریت‌های قبلی:
-    python multi_agent.py --history
+```bash
+bash scripts/setup_termux.sh
+```
 
-پایگاه داده در memory/agents.sqlite3 ساخته می‌شود.
+یا به‌صورت دستی:
 
-## نکات
-- این موتور مستقل Python است و خودبه‌خود داخل ChatGPT اجرا نمی‌شود.
-- ChatGPT می‌تواند رابط مکالمه و ارسال دستور باشد؛ اتصال مستقیم و دائمی به API سرویس، مرحله بعدی است.
-- اجرای دستورات سیستم، تغییر فایل‌ها، پرداخت یا انتشار کد خودکار فعال نشده است.
-- خروجی ایجنت‌ها باید برای اقدامات حساس بازبینی انسانی شود.
-- شکست یک ایجنت مانع ذخیره خروجی ایجنت‌های موفق نمی‌شود.
+```bash
+python -m pip install requests python-dotenv
+mkdir -p memory
+```
+
+## ۳. تنظیم کلید API
+
+فایل `.env` را در پوشه اصلی پروژه باز کن:
+
+```bash
+nano .env
+```
+
+مقادیر لازم:
+
+```env
+AI_PROVIDER=groq
+AI_API_KEY=کلید_API_خودت
+AI_MODEL=openai/gpt-oss-120b
+AI_BASE_URL=https://api.groq.com/openai/v1
+AGENT_MAX_PARALLEL=3
+AGENT_TIMEOUT=120
+```
+
+کلید واقعی را در GitHub یا هیچ فایل commitشده‌ای قرار نده.
+
+## ۴. اجرای تیم
+
+```bash
+python multi_agent.py "برای پروژه من برنامه اجرایی تهیه کن"
+```
+
+تاریخچه اجراها:
+
+```bash
+python multi_agent.py --history
+```
+
+## ۵. اجرای آزمون‌های محلی
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## نکات اجرایی اندروید
+
+- برای شروع، `AGENT_MAX_PARALLEL=3` پیشنهاد می‌شود تا مصرف RAM و فشار شبکه کنترل شود.
+- برای اجرای طولانی، محدودیت باتری Termux را از تنظیمات Android بردار و در صورت نیاز از `termux-wake-lock` استفاده کن.
+- اجرای موازی یعنی چند درخواست مستقل به سرویس مدل؛ بنابراین هر ایجنت مصرف API جداگانه دارد.
+- فعلاً این هسته فایل‌های پروژه یا فرمان‌های سیستم را خودکار تغییر نمی‌دهد.
+- این نسخه از طریق CLI اجرا می‌شود؛ API محلی و پنل گرافیکی مراحل بعدی هستند.
