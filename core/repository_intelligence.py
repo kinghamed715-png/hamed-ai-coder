@@ -17,7 +17,7 @@ ALLOWED_SUFFIXES = {
 }
 SKIP_DIRS = {
     ".git", ".venv", "venv", "__pycache__", "memory", "backups",
-    "projects", "build", ".gradle", ".idea", "node_modules", "dist",
+    "projects", "build", ".gradle", ".idea", "node_modules", "dist", "logs", "cache",
     "preview", ".pytest_cache",
 }
 SKIP_NAMES = {
@@ -31,7 +31,7 @@ PRIORITY_NAMES = {
 }
 
 _SECRET_PATTERNS = [
-    (re.compile(r"(?i)(api[_-]?key|access[_-]?token|secret|password|passwd)\s*([=:])\s*([^\s,;]+)"),
+    (re.compile(r"(?i)(api[_-]?key|[a-z0-9_-]*token|secret|password|passwd|card[_-]?number)\s*([=:])\s*([^\s,;]+)"),
      lambda m: m.group(1) + m.group(2) + "[REDACTED]"),
     (re.compile(r"(?i)(authorization\s*:\s*bearer)\s+\S+"),
      lambda m: m.group(1) + " [REDACTED]"),
@@ -85,7 +85,7 @@ def collect_repository_context(root: Path | str | None = None) -> dict[str, obje
                 if not path.is_file() or _is_sensitive_path(rel):
                     continue
                 total_seen += 1
-                if len(tree) < MAX_TREE_ENTRIES:
+                if len(tree) < MAX_TREE_ENTRIES and sum(len(item) + 1 for item in tree) < 2400:
                     tree.append(rel.as_posix())
                 candidates.append(rel)
             except (OSError, ValueError):
