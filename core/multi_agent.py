@@ -8,6 +8,7 @@ import re
 import sqlite3
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,16 @@ API_URL = os.getenv("AI_BASE_URL", "https://api.groq.com/openai/v1").rstrip("/")
 MAX_PARALLEL = max(1, min(int(os.getenv("AGENT_MAX_PARALLEL", "4")), 8))
 REQUEST_TIMEOUT = max(15, int(os.getenv("AGENT_TIMEOUT", "120")))
 DB_PATH = Path(os.getenv("AGENT_DB_PATH", str(BASE_DIR / "memory" / "agents.sqlite3")))
+
+@contextmanager
+def _db_connection():
+    """Commit/rollback transactions and always close the SQLite connection."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 @dataclass
 class AgentResult:
@@ -50,7 +61,7 @@ PLANNER_PROMPT = """تو مدیر مرکزی تیم چندایجنتی هستی.
 
 def _init_db() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as conn:
+    with _db_connection() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS agent_runs (
             run_id TEXT PRIMARY KEY, created_at REAL NOT NULL, request TEXT NOT NULL,
             goal TEXT, status TEXT NOT NULL, report TEXT)""")
@@ -145,7 +156,7 @@ async def run_team_task(user_request: str) -> dict[str, Any]:
         raise ValueError("درخواست بیش از ۲۰۰۰۰ نویسه است.")
     _init_db()
     run_id = uuid.uuid4().hex
-    with sqlite3.connect(DB_PATH) as conn:
+    with _db_connection() as conn:
         conn.execute(
             "INSERT INTO agent_runs(run_id,created_at,request,status) VALUES(?,?,?,?)",
             (run_id, time.time(), request_text, "running"),
@@ -159,28 +170,55 @@ async def run_team_task(user_request: str) -> dict[str, Any]:
     ])
     successful = [item for item in results if item.status == "success"]
 
+    synthesis_error = None
+    synthesis_attempts = 0
     if successful:
-        evidence = "\n\n".join(
-            f"### {item.agent_id}\n{item.output}" for item in successful
+        system_message = (
+            "تو مدیر مرکزی HAMED AI هستی. فارسی پاسخ بده. فقط بر اساس شواهد ورودی جمع‌بندی کن؛ "
+            "منبع، آمار یا آزمایش تأییدنشده نساز. موارد نامطمئن را صریحاً نامطمئن اعلام کن. "
+            "پاسخ را در بخش‌های خلاصه، توافق‌ها و اختلاف‌ها، پیشنهاد اولویت‌دار، ریسک‌ها و اقدام بعدی بنویس."
         )
-        try:
-            report = await _call_model([
-                {"role": "system", "content": "تو مدیر مرکزی HAMED AI هستی. گزارش نهایی فارسی و دقیق بده."},
-                {"role": "user", "content":
-                    "نتایج را ادغام کن، تعارض و عدم قطعیت را مشخص کن و کار انجام‌نشده را انجام‌شده نگو. "
-                    "با بخش‌های خلاصه، گزارش مراحل، نتیجه و اقدام بعدی پاسخ بده.\n\n"
-                    f"درخواست:\n{request_text}\n\nنتایج:\n{evidence}"},
-            ])
-            synthesis_status = "success"
-        except Exception as exc:
-            report = "جمع‌بندی خودکار ناموفق بود؛ خروجی ایجنت‌های موفق:\n\n" + evidence
-            synthesis_status = f"fallback: {exc}"
+        full_evidence = "\\n\\n".join(
+            f"### {item.agent_id}\\n{item.output}" for item in successful
+        )
+        # Retry once with compacted evidence after a transient or context-size failure.
+        for attempt in range(2):
+            synthesis_attempts = attempt + 1
+            evidence = full_evidence if attempt == 0 else "\\n\\n".join(
+                f"### {item.agent_id}\\n{item.output[:3500]}" for item in successful
+            )
+            try:
+                report = await _call_model([
+                    {"role": "system", "content": system_message},
+                    {"role": "user", "content":
+                        "نتایج ایجنت‌ها را ادغام کن. تناقض‌ها را مشخص کن و پیشنهادهای نامتناسب با "
+                        "محدودیت‌های واقعی پروژه را اولویت پایین بده. ادعای بدون منبع را تأییدنشده "
+                        "علامت بزن. کار انجام‌نشده را انجام‌شده معرفی نکن.\\n\\n"
+                        f"درخواست:\\n{request_text}\\n\\nنتایج:\\n{evidence}"},
+                ])
+                synthesis_error = None
+                break
+            except Exception as exc:
+                synthesis_error = str(exc)[:1000]
+        if synthesis_error is not None:
+            report = (
+                "جمع‌بندی مدیر مرکزی پس از دو تلاش ناموفق انجام نشد. "
+                "خروجی ایجنت‌های موفق برای بررسی دستی در ادامه آمده است:\\n\\n"
+                + full_evidence
+            )
+        synthesis_status = "success" if synthesis_error is None else "failed_after_2_attempts"
     else:
         report = "هیچ ایجنتی موفق نشد. خطاها را در نتایج بررسی کن."
-        synthesis_status = "failed"
+        synthesis_status = "not_run"
 
-    status = "completed" if successful else "failed"
-    with sqlite3.connect(DB_PATH) as conn:
+    if not successful:
+        status = "failed"
+    elif synthesis_status == "success" and len(successful) == len(results):
+        status = "completed"
+    else:
+        status = "completed_with_warnings"
+
+    with _db_connection() as conn:
         conn.executemany(
             """INSERT OR REPLACE INTO agent_results
             (run_id,agent_id,role,status,output,error,duration_seconds)
@@ -195,14 +233,15 @@ async def run_team_task(user_request: str) -> dict[str, Any]:
         "run_id": run_id, "status": status, "goal": plan["goal"],
         "selected_agents": plan["agent_ids"], "parallel_limit": MAX_PARALLEL,
         "successful_agents": len(successful), "failed_agents": len(results) - len(successful),
-        "synthesis_status": synthesis_status,
+        "synthesis_status": synthesis_status, "synthesis_attempts": synthesis_attempts,
+        "synthesis_error": synthesis_error,
         "results": [asdict(x) for x in results], "report": report,
     }
 
 def get_recent_runs(limit: int = 10) -> list[dict[str, Any]]:
     _init_db()
     limit = max(1, min(int(limit), 50))
-    with sqlite3.connect(DB_PATH) as conn:
+    with _db_connection() as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
             "SELECT run_id,created_at,request,goal,status FROM agent_runs ORDER BY created_at DESC LIMIT ?",
