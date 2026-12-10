@@ -70,6 +70,49 @@ class MultiAgentTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await ma.run_team_task("x" * 20001)
 
+    async def test_synthesis_retries_once_after_failure(self):
+        calls = 0
+
+        async def fake_model(messages, temperature=0.2):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise RuntimeError("temporary synthesis failure")
+            return "valid response"
+
+        async def fake_plan(_):
+            return {"goal": "test", "agent_ids": ["researcher"], "shared_context": ""}
+
+        with patch.object(ma, "_plan", fake_plan), patch.object(ma, "_call_model", fake_model):
+            result = await ma.run_team_task("retry synthesis")
+
+        self.assertEqual(calls, 3)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["synthesis_status"], "success")
+        self.assertEqual(result["synthesis_attempts"], 2)
+
+    async def test_failed_synthesis_is_reported_as_warning(self):
+        calls = 0
+
+        async def fake_model(messages, temperature=0.2):
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise RuntimeError("synthesis unavailable")
+            return "agent output"
+
+        async def fake_plan(_):
+            return {"goal": "test", "agent_ids": ["researcher"], "shared_context": ""}
+
+        with patch.object(ma, "_plan", fake_plan), patch.object(ma, "_call_model", fake_model):
+            result = await ma.run_team_task("synthesis failure")
+
+        self.assertEqual(result["successful_agents"], 1)
+        self.assertEqual(result["status"], "completed_with_warnings")
+        self.assertEqual(result["synthesis_status"], "failed_after_2_attempts")
+        self.assertIn("agent output", result["report"])
+        self.assertEqual(result["synthesis_attempts"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
