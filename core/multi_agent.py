@@ -185,25 +185,29 @@ async def run_team_task(user_request: str) -> dict[str, Any]:
         full_evidence = "\n\n".join(
             f"### {item.agent_id}\n{item.output}" for item in successful
         )
-        # Retry once with compacted evidence after a transient or context-size failure.
+        # Retry once with compacted evidence; respect Groq's TPM retry-after hint.
         for attempt in range(2):
             synthesis_attempts = attempt + 1
-            evidence = full_evidence if attempt == 0 else "\n\n".join(
-                f"### {item.agent_id}\n{item.output[:3500]}" for item in successful
+            evidence = full_evidence if attempt == 0 else "\\n\\n".join(
+                f"### {item.agent_id}\\n{item.output[:900]}" for item in successful
             )
             try:
                 report = await _call_model([
                     {"role": "system", "content": system_message},
                     {"role": "user", "content":
-                        "نتایج ایجنت‌ها را ادغام کن. تناقض‌ها را مشخص کن و پیشنهادهای نامتناسب با "
-                        "محدودیت‌های واقعی پروژه را اولویت پایین بده. ادعای بدون منبع را تأییدنشده "
-                        "علامت بزن. کار انجام‌نشده را انجام‌شده معرفی نکن.\n\n"
-                        f"درخواست:\n{request_text}\n\nنتایج:\n{evidence}"},
+                        "نتایج ایجنت‌ها را فشرده ادغام کن. فقط نکات مهم، شواهد، اختلاف‌ها و "
+                        "اقدام بعدی را بنویس. ادعای بدون منبع را تأییدنشده علامت بزن. "
+                        "کار انجام‌نشده را انجام‌شده معرفی نکن.\\n\\n"
+                        f"درخواست:\\n{request_text[:1200]}\\n\\nنتایج:\\n{evidence}"},
                 ])
                 synthesis_error = None
                 break
             except Exception as exc:
                 synthesis_error = str(exc)[:1000]
+                if attempt == 0 and "429" in synthesis_error:
+                    retry_match = re.search(r"try again in ([0-9.]+)s", synthesis_error, re.I)
+                    wait_seconds = min(float(retry_match.group(1)) + 1.0, 60.0) if retry_match else 12.0
+                    await asyncio.sleep(wait_seconds)
         if synthesis_error is not None:
             report = (
                 "جمع‌بندی مدیر مرکزی پس از دو تلاش ناموفق انجام نشد. "
