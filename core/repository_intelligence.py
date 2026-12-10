@@ -6,10 +6,10 @@ import re
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-MAX_FILES = 14
-MAX_FILE_CHARS = 1800
-MAX_TOTAL_CHARS = 6500
-MAX_TREE_ENTRIES = 180
+MAX_FILES = 10
+MAX_FILE_CHARS = 850
+MAX_TOTAL_CHARS = 5000
+MAX_TREE_ENTRIES = 100
 
 ALLOWED_SUFFIXES = {
     ".py", ".md", ".toml", ".txt", ".yml", ".yaml", ".gradle",
@@ -24,10 +24,13 @@ SKIP_NAMES = {
     ".env", "credentials", "secrets", "id_rsa", "id_ed25519",
     "keystore", "debug.keystore",
 }
-PRIORITY_NAMES = {
-    "README.md": 0, "PROJECT_STATUS.md": 1, "pyproject.toml": 2,
-    "requirements.txt": 3, "main.py": 4, "telegram_bot.py": 5,
-    "mobile_api.py": 6, "multi_agent.py": 7, "AndroidManifest.xml": 8,
+PRIORITY_PATHS = {
+    "main.py": 0, "core/multi_agent.py": 1, "core/workspace.py": 2,
+    "core/code_executor.py": 3, "mobile_api.py": 4, "telegram_bot.py": 5,
+    "core/web_search.py": 6, "multi_agent.py": 7, "tests/test_multi_agent.py": 8,
+    "README.md": 9, "PROJECT_STATUS.md": 10,
+    ".github/workflows/multi-agent-checks.yml": 11,
+    "android-project/app/build.gradle": 12, "AndroidManifest.xml": 13,
 }
 
 _SECRET_PATTERNS = [
@@ -85,14 +88,14 @@ def collect_repository_context(root: Path | str | None = None) -> dict[str, obje
                 if not path.is_file() or _is_sensitive_path(rel):
                     continue
                 total_seen += 1
-                if len(tree) < MAX_TREE_ENTRIES and sum(len(item) + 1 for item in tree) < 2400:
+                if len(tree) < MAX_TREE_ENTRIES and sum(len(item) + 1 for item in tree) < 1000:
                     tree.append(rel.as_posix())
                 candidates.append(rel)
             except (OSError, ValueError):
                 continue
 
     candidates.sort(key=lambda p: (
-        PRIORITY_NAMES.get(p.name, 20 if p.parts and p.parts[0] == "core" else
+        PRIORITY_PATHS.get(p.as_posix(), 20 if p.parts and p.parts[0] == "core" else
                            30 if p.parts and p.parts[0] == "tests" else 40),
         len(p.parts), p.as_posix()
     ))
