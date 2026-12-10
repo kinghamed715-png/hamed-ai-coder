@@ -1,6 +1,7 @@
 """Read-only, bounded and secret-aware repository context collection."""
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -68,21 +69,27 @@ def collect_repository_context(root: Path | str | None = None) -> dict[str, obje
     candidates: list[Path] = []
     tree: list[str] = []
     total_seen = 0
-    for path in sorted(repo_root.rglob("*")):
-        try:
-            rel = path.relative_to(repo_root)
-            if path.is_symlink():
+    for current, directories, filenames in os.walk(repo_root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        directories[:] = [
+            name for name in directories
+            if name.lower() not in SKIP_DIRS
+            and not (current_path / name).is_symlink()
+        ]
+        for filename in filenames:
+            path = current_path / filename
+            try:
+                if path.is_symlink():
+                    continue
+                rel = path.relative_to(repo_root)
+                if not path.is_file() or _is_sensitive_path(rel):
+                    continue
+                total_seen += 1
+                if len(tree) < MAX_TREE_ENTRIES:
+                    tree.append(rel.as_posix())
+                candidates.append(rel)
+            except (OSError, ValueError):
                 continue
-            if path.is_dir():
-                continue
-            if not path.is_file() or _is_sensitive_path(rel):
-                continue
-            total_seen += 1
-            if len(tree) < MAX_TREE_ENTRIES:
-                tree.append(rel.as_posix())
-            candidates.append(rel)
-        except (OSError, ValueError):
-            continue
 
     candidates.sort(key=lambda p: (
         PRIORITY_NAMES.get(p.name, 20 if p.parts and p.parts[0] == "core" else
