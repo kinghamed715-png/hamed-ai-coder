@@ -35,6 +35,8 @@ def main() -> int:
     print(f"ایجنت‌های ناموفق: {result['failed_agents']}")
     print(f"وضعیت جمع‌بندی مدیر مرکزی: {result['synthesis_status']}")
     print(f"تعداد تلاش جمع‌بندی: {result['synthesis_attempts']}")
+    if result.get("synthesis_error"):
+        print(f"علت شکست جمع‌بندی: {result['synthesis_error']}")
     print("\nگزارش نهایی:\n")
     print(result["report"])
     for item in result["results"]:
