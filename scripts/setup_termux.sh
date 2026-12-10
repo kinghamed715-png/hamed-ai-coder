@@ -5,7 +5,7 @@ echo "=== HAMED AI CODER / Termux setup ==="
 pkg update -y
 pkg install -y python git
 
-python -m pip install --upgrade pip
+# Termux manages pip itself; upgrading pip with pip is blocked and can break Python.
 python -m pip install requests python-dotenv
 
 mkdir -p memory
