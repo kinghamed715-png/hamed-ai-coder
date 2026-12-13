@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Thread
 from datetime import datetime, timedelta, timezone
@@ -18,6 +19,16 @@ class PersonalAgentTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_chat_handles_request_claim_database_failure_safely(self):
+        with patch.object(
+            self.agent, "_claim_chat_request",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ), patch.object(self.agent, "_call_model") as model_call:
+            answer = self.agent.chat("درخواست هنگام قفل بودن پایگاه داده")
+        self.assertIn("حافظه محلی", answer)
+        self.assertIn("هیچ اقدامی اجرا نشد", answer)
+        model_call.assert_not_called()
 
     def test_add_and_list_task(self):
         added = self.agent.execute_tool("task_add", {"title": "پیگیری سفارش"})
