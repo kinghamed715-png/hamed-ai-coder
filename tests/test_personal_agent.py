@@ -110,6 +110,7 @@ class PersonalAgentTests(unittest.TestCase):
         with patch("personal_agent.core.requests.post", return_value=response):
             result = self.agent._call_model("سلام")
         self.assertIn("429", result["args"]["message"])
+        self.assertNotIn("GMT", result["args"]["message"])
         self.assertGreater(self.agent._api_cooldown_until, 0)
 
     def test_oversized_http_response_is_rejected_before_json_parse(self):
@@ -138,6 +139,18 @@ class PersonalAgentTests(unittest.TestCase):
             result = self.agent.chat("x" * 4001)
         self.assertIn("۴۰۰۰", result)
         model_call.assert_not_called()
+
+    def test_auth_error_does_not_echo_provider_details(self):
+        self.agent.api_key = "test-key"
+        response = type("Response", (), {
+            "status_code": 401,
+            "headers": {},
+            "json": lambda self: {"error": {"message": "sensitive provider detail"}},
+        })()
+        with patch("personal_agent.core.requests.post", return_value=response):
+            result = self.agent._call_model("سلام")
+        self.assertNotIn("sensitive provider detail", result["args"]["message"])
+        self.assertIn("401", result["args"]["message"])
 
 if __name__ == "__main__":
     unittest.main()
