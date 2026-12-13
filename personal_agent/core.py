@@ -69,9 +69,12 @@ class PersonalAgent:
     def _init_db(self):
         # WAL improves reader/writer coexistence; SQLite may retain this mode
         # across restarts. Keep the journal-mode change outside a transaction.
-        with sqlite3.connect(self.db_path, timeout=10.0) as setup_db:
+        setup_db = sqlite3.connect(self.db_path, timeout=10.0)
+        try:
             setup_db.execute("PRAGMA busy_timeout = 10000")
             setup_db.execute("PRAGMA journal_mode = WAL")
+        finally:
+            setup_db.close()
         with self._connect() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS tasks (
