@@ -142,7 +142,10 @@ class PersonalAgent:
                 "SELECT id,title,details,status,created_at FROM tasks ORDER BY id DESC LIMIT 50")]
             result = {"ok": True, "tasks": rows}
         elif action == "task_complete":
-            task_id = int(args.get("task_id", 0))
+            raw_task_id = args.get("task_id", 0)
+            if isinstance(raw_task_id, bool) or not isinstance(raw_task_id, int) or raw_task_id < 1:
+                raise ValueError("شناسه وظیفه باید عدد صحیح مثبت باشد.")
+            task_id = raw_task_id
             cur = db.execute(
                 "UPDATE tasks SET status='completed' WHERE id=? AND status='open'",
                 (task_id,))
