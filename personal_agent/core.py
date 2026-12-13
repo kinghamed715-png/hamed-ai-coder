@@ -11,6 +11,12 @@ from typing import Any
 
 import requests
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+except ImportError:
+    pass
+
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB = BASE_DIR / "data" / "hamed_personal_agent.sqlite3"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
