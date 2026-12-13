@@ -54,5 +54,22 @@ class PersonalAgentTests(unittest.TestCase):
         self.assertIn("یادداشت", answer)
 
 
+    def test_model_plan_rejects_unknown_action(self):
+        with self.assertRaises(ValueError):
+            self.agent._validate_plan({"action": "shell", "args": {"command": "id"}})
+
+    def test_model_plan_rejects_extra_arguments(self):
+        with self.assertRaises(ValueError):
+            self.agent._validate_plan({"action": "task_list", "args": {"limit": 100}})
+
+    def test_model_plan_rejects_boolean_task_id(self):
+        with self.assertRaises(ValueError):
+            self.agent._validate_plan({"action": "task_complete", "args": {"task_id": True}})
+
+    def test_model_plan_rejects_oversized_response(self):
+        with self.assertRaises(ValueError):
+            self.agent._validate_plan({"action": "respond", "args": {"message": "x" * 4001}})
+
+
 if __name__ == "__main__":
     unittest.main()
