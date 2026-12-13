@@ -82,6 +82,8 @@ class PersonalAgentTests(unittest.TestCase):
         self.assertEqual(len(self.agent.execute_tool("task_list")["tasks"]), 1)
 
     def test_rate_limit_starts_api_cooldown(self):
+        # Bypass the missing-key guard so this test reaches the mocked HTTP 429.
+        self.agent.api_key = "test-key"
         response = type("Response", (), {
             "status_code": 429, "headers": {"Retry-After": "60"},
             "json": lambda self: {"error": {"message": "rate limited"}},
