@@ -71,5 +71,28 @@ class PersonalAgentTests(unittest.TestCase):
             self.agent._validate_plan({"action": "respond", "args": {"message": "x" * 4001}})
 
 
+    def test_repeated_chat_request_does_not_duplicate_task(self):
+        with patch.object(self.agent, "_call_model", return_value={
+            "action": "task_add", "args": {"title": "فقط یک بار"}
+        }) as model_call:
+            first = self.agent.chat("این وظیفه را ثبت کن")
+            second = self.agent.chat("این وظیفه را ثبت کن")
+        self.assertEqual(first, second)
+        self.assertEqual(model_call.call_count, 1)
+        self.assertEqual(len(self.agent.execute_tool("task_list")["tasks"]), 1)
+
+    def test_rate_limit_starts_api_cooldown(self):
+        response = type("Response", (), {
+            "status_code": 429, "headers": {"Retry-After": "60"},
+            "json": lambda self: {"error": {"message": "rate limited"}},
+            "raise_for_status": lambda self: None,
+        })()
+        with patch("personal_agent.core.requests.post", return_value=response) as post:
+            first = self.agent._call_model("سلام")
+            second = self.agent._call_model("سلام دوباره")
+        self.assertIn("429", first["args"]["message"])
+        self.assertIn("موقتاً متوقف", second["args"]["message"])
+        self.assertEqual(post.call_count, 1)
+
 if __name__ == "__main__":
     unittest.main()
