@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from email.utils import parsedate_to_datetime
 import sqlite3
 import time
 import uuid
@@ -166,10 +167,20 @@ class PersonalAgent:
                       "response_format": {"type": "json_object"}}, timeout=60)
             if response.status_code == 429:
                 retry_after = response.headers.get("Retry-After")
-                try:
-                    cooldown = min(max(float(retry_after), 1.0), 300.0) if retry_after else 30.0
-                except (TypeError, ValueError):
-                    cooldown = 30.0
+                cooldown = 30.0
+                if retry_after:
+                    try:
+                        # Retry-After accepts either seconds or an HTTP date.
+                        try:
+                            suggested = float(retry_after)
+                        except (TypeError, ValueError):
+                            retry_at = parsedate_to_datetime(retry_after)
+                            if retry_at.tzinfo is None:
+                                retry_at = retry_at.replace(tzinfo=timezone.utc)
+                            suggested = (retry_at - datetime.now(timezone.utc)).total_seconds()
+                        cooldown = min(max(suggested, 1.0), 300.0)
+                    except (TypeError, ValueError, OverflowError):
+                        cooldown = 30.0
                 self._api_cooldown_until = time.monotonic() + cooldown
                 detail = ""
                 try:
@@ -189,11 +200,19 @@ class PersonalAgent:
                 return {"action": "respond", "args": {"message":
                     f"دسترسی API رد شد ({response.status_code}). کلید و مجوزهای پروژه/مدل را بررسی کن. {detail}".strip()}}
             response.raise_for_status()
-            raw = response.json()["choices"][0]["message"]["content"]
+            # Bound untrusted model output before parsing it.
+            response_text = response.text
+            if not isinstance(response_text, str) or len(response_text) > 65536:
+                return {"action": "respond", "args": {"message": "پاسخ سرویس هوش مصنوعی بیش از حد مجاز یا نامعتبر است."}}
+            payload = response.json()
+            raw = payload["choices"][0]["message"]["content"]
+            if not isinstance(raw, str) or len(raw) > 16384:
+                return {"action": "respond", "args": {"message": "متن پاسخ مدل بیش از حد مجاز یا نامعتبر است."}}
             plan = json.loads(raw)
             return self._validate_plan(plan)
-        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
-            return {"action": "respond", "args": {"message": f"خطا در ارتباط با مدل یا پردازش پاسخ: {exc}"}}
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            # Do not echo raw exceptions that may contain request details.
+            return {"action": "respond", "args": {"message": "ارتباط با سرویس هوش مصنوعی ناموفق بود یا پاسخ آن قابل پردازش نبود. وضعیت اتصال و تنظیمات سرویس را بررسی کن."}}
 
     @staticmethod
     def _validate_plan(plan: Any) -> dict:
@@ -271,6 +290,8 @@ class PersonalAgent:
         user_text = user_text.strip()
         if not user_text:
             return "پیام خالی است."
+        if len(user_text) > 4000:
+            return "طول پیام بیش از حد مجاز است. حداکثر ۴۰۰۰ نویسه ارسال کن."
         # Idempotency guard: do not repeat a recent identical request/action.
         with self._connect() as db:
             recent = [dict(x) for x in db.execute(
