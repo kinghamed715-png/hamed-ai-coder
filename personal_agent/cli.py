@@ -8,11 +8,11 @@ def main():
     print("برای خروج exit را وارد کن. حافظه محلی در personal_agent/data ذخیره می‌شود.")
     while True:
         try:
-            text = input("\\nحامد > ").strip()
+            text = input("\nحامد > ").strip()
             if text.lower() in {"exit", "quit"}:
                 break
             if text:
-                print("\\nHAMED AI > " + agent.chat(text))
+                print("\nHAMED AI > " + agent.chat(text))
         except (KeyboardInterrupt, EOFError):
             break
     print("HAMED AI بسته شد.")
