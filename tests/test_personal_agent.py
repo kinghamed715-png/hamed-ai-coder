@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 import requests
@@ -34,6 +35,38 @@ class PersonalAgentTests(unittest.TestCase):
         self.assertEqual(len(self.agent.execute_tool("note_list")["notes"]), 1)
         with self.agent._connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM audit").fetchone()[0], 2)
+
+    def test_tool_change_rolls_back_when_audit_insert_fails(self):
+        with self.agent._connect() as db:
+            db.execute("""
+                CREATE TRIGGER reject_audit BEFORE INSERT ON audit
+                BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END
+            """)
+        result = self.agent.execute_tool("task_add", {"title": "نباید ثبت شود"})
+        self.assertFalse(result["ok"])
+        with self.agent._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM audit").fetchone()[0], 0)
+
+    def test_sqlite_uses_durable_wal_configuration(self):
+        with self.agent._connect() as db:
+            self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 10000)
+            self.assertEqual(db.execute("PRAGMA synchronous").fetchone()[0], 2)
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
+
+    def test_concurrent_identical_chat_turn_is_serialized(self):
+        with patch.object(self.agent, "_call_model", return_value={
+            "action": "task_add", "args": {"title": "هم‌زمان فقط یک بار"}
+        }) as model_call:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                answers = list(pool.map(self.agent.chat, [
+                    "این وظیفه را ثبت کن", "این وظیفه را ثبت کن"
+                ]))
+        self.assertEqual(answers[0], answers[1])
+        self.assertEqual(model_call.call_count, 1)
+        with self.agent._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 1)
 
     def test_disallowed_tool_is_rejected(self):
         result = self.agent.execute_tool("shell", {"command": "echo unsafe"})
