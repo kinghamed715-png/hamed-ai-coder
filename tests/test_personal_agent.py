@@ -1,0 +1,43 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from personal_agent.core import PersonalAgent
+
+
+class PersonalAgentTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.agent = PersonalAgent(Path(self.temp.name) / "agent.sqlite3", api_key="")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_add_and_list_task(self):
+        added = self.agent.execute_tool("task_add", {"title": "پیگیری سفارش"})
+        self.assertTrue(added["ok"])
+        listed = self.agent.execute_tool("task_list")
+        self.assertEqual(listed["tasks"][0]["title"], "پیگیری سفارش")
+
+    def test_complete_task(self):
+        added = self.agent.execute_tool("task_add", {"title": "تماس"})
+        done = self.agent.execute_tool("task_complete", {"task_id": added["task_id"]})
+        self.assertTrue(done["ok"])
+        self.assertEqual(self.agent.execute_tool("status")["open_tasks"], 0)
+
+    def test_notes_and_audit(self):
+        self.assertTrue(self.agent.execute_tool("note_add", {"title": "ایده", "content": "فروش آنلاین"})["ok"])
+        self.assertEqual(len(self.agent.execute_tool("note_list")["notes"]), 1)
+        with self.agent._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM audit").fetchone()[0], 2)
+
+    def test_disallowed_tool_is_rejected(self):
+        result = self.agent.execute_tool("shell", {"command": "echo unsafe"})
+        self.assertFalse(result["ok"])
+
+    def test_empty_title_rejected(self):
+        self.assertFalse(self.agent.execute_tool("task_add", {"title": " "})["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
