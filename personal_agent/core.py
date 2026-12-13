@@ -180,11 +180,51 @@ class PersonalAgent:
             response.raise_for_status()
             raw = response.json()["choices"][0]["message"]["content"]
             plan = json.loads(raw)
-            if not isinstance(plan, dict) or not isinstance(plan.get("args", {}), dict):
-                raise ValueError("ساختار خروجی مدل معتبر نیست.")
-            return plan
+            return self._validate_plan(plan)
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
             return {"action": "respond", "args": {"message": f"خطا در ارتباط با مدل یا پردازش پاسخ: {exc}"}}
+
+    @staticmethod
+    def _validate_plan(plan: Any) -> dict:
+        """Validate model output against the local, explicitly allowlisted tool schema."""
+        if not isinstance(plan, dict) or set(plan) != {"action", "args"}:
+            raise ValueError("ساختار خروجی مدل معتبر نیست.")
+        action, args = plan["action"], plan["args"]
+        if not isinstance(action, str) or not isinstance(args, dict):
+            raise ValueError("نوع اقدام یا آرگومان‌های مدل معتبر نیست.")
+
+        schemas = {
+            "respond": {"message": str},
+            "task_add": {"title": str, "details": str},
+            "task_list": {},
+            "task_complete": {"task_id": int},
+            "note_add": {"title": str, "content": str},
+            "note_list": {},
+            "status": {},
+        }
+        if action not in schemas:
+            raise ValueError("اقدام در فهرست مجاز نیست.")
+        schema = schemas[action]
+        if set(args) - set(schema):
+            raise ValueError("آرگومان اضافی یا غیرمجاز در خروجی مدل وجود دارد.")
+        if action in ("task_list", "note_list", "status") and args:
+            raise ValueError("این اقدام آرگومان نمی‌پذیرد.")
+        for key, value in args.items():
+            expected = schema[key]
+            if expected is int:
+                if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                    raise ValueError("شناسه وظیفه باید عدد صحیح مثبت باشد.")
+            elif not isinstance(value, expected):
+                raise ValueError(f"نوع آرگومان «{key}» معتبر نیست.")
+            elif len(value) > (4000 if key in ("details", "content", "message") else 200):
+                raise ValueError(f"طول آرگومان «{key}» بیش از حد مجاز است.")
+        if action == "respond" and not str(args.get("message", "")).strip():
+            raise ValueError("متن پاسخ خالی است.")
+        if action in ("task_add", "note_add") and not str(args.get("title", "")).strip():
+            raise ValueError("عنوان الزامی است.")
+        if action == "note_add" and not str(args.get("content", "")).strip():
+            raise ValueError("متن یادداشت الزامی است.")
+        return {"action": action, "args": args}
 
     @staticmethod
     def _format_tool_result(action: str, result: dict) -> str:
