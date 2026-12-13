@@ -6,6 +6,7 @@ import os
 from email.utils import parsedate_to_datetime
 import sqlite3
 import time
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -48,20 +49,29 @@ class PersonalAgent:
         self.api_key = api_key if api_key is not None else os.getenv("AI_API_KEY", "")
         self.model = model or os.getenv("AI_MODEL", "openai/gpt-oss-120b")
         self._api_cooldown_until = 0.0
+        self._chat_lock = threading.RLock()
         self._init_db()
 
     @contextmanager
     def _connect(self):
-        """Yield a SQLite connection and always close it after the transaction."""
-        conn = sqlite3.connect(self.db_path)
+        """Yield a configured SQLite connection and close it after its transaction."""
+        conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
         try:
+            conn.execute("PRAGMA busy_timeout = 10000")
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA synchronous = FULL")
             with conn:
                 yield conn
         finally:
             conn.close()
 
     def _init_db(self):
+        # WAL improves reader/writer coexistence; SQLite may retain this mode
+        # across restarts. Keep the journal-mode change outside a transaction.
+        with sqlite3.connect(self.db_path, timeout=10.0) as setup_db:
+            setup_db.execute("PRAGMA busy_timeout = 10000")
+            setup_db.execute("PRAGMA journal_mode = WAL")
         with self._connect() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS tasks (
@@ -91,60 +101,77 @@ class PersonalAgent:
     def _now():
         return datetime.now(timezone.utc).isoformat()
 
-    def _audit(self, action: str, args: dict, result: dict):
-        with self._connect() as db:
-            db.execute("INSERT INTO audit(action,args_json,result_json,created_at) VALUES(?,?,?,?)",
-                       (action, json.dumps(args, ensure_ascii=False),
-                        json.dumps(result, ensure_ascii=False), self._now()))
+    @staticmethod
+    def _audit_in_transaction(db: sqlite3.Connection, action: str,
+                              args: dict, result: dict):
+        """Write the audit row in the caller's transaction."""
+        db.execute(
+            "INSERT INTO audit(action,args_json,result_json,created_at) VALUES(?,?,?,?)",
+            (action, json.dumps(args, ensure_ascii=False),
+             json.dumps(result, ensure_ascii=False), PersonalAgent._now()),
+        )
 
     def execute_tool(self, action: str, args: dict[str, Any] | None = None) -> dict:
         args = args or {}
         try:
-            if action == "task_add":
-                title = str(args.get("title", "")).strip()
-                details = str(args.get("details", "")).strip()
-                if not title or len(title) > 200 or len(details) > 4000:
-                    raise ValueError("عنوان وظیفه الزامی است و طول ورودی معتبر باشد.")
-                with self._connect() as db:
-                    cur = db.execute("INSERT INTO tasks(title,details,created_at) VALUES(?,?,?)",
-                                     (title, details, self._now()))
+            # The state change/read and its audit entry commit or roll back together.
+            with self._connect() as db:
+                if action == "task_add":
+                    title = str(args.get("title", "")).strip()
+                    details = str(args.get("details", "")).strip()
+                    if not title or len(title) > 200 or len(details) > 4000:
+                        raise ValueError("عنوان وظیفه الزامی است و طول ورودی معتبر باشد.")
+                    cur = db.execute(
+                        "INSERT INTO tasks(title,details,created_at) VALUES(?,?,?)",
+                        (title, details, self._now()))
                     result = {"ok": True, "task_id": cur.lastrowid, "title": title}
-            elif action == "task_list":
-                with self._connect() as db:
+                elif action == "task_list":
                     rows = [dict(x) for x in db.execute(
                         "SELECT id,title,details,status,created_at FROM tasks ORDER BY id DESC LIMIT 50")]
-                result = {"ok": True, "tasks": rows}
-            elif action == "task_complete":
-                task_id = int(args.get("task_id", 0))
-                with self._connect() as db:
-                    cur = db.execute("UPDATE tasks SET status='completed' WHERE id=? AND status='open'", (task_id,))
-                result = {"ok": cur.rowcount == 1, "task_id": task_id,
-                          "message": "وظیفه تکمیل شد." if cur.rowcount else "وظیفه باز با این شناسه پیدا نشد."}
-            elif action == "note_add":
-                title, content = str(args.get("title", "")).strip(), str(args.get("content", "")).strip()
-                if not title or not content or len(title) > 200 or len(content) > 10000:
-                    raise ValueError("عنوان و متن یادداشت الزامی و باید در محدوده مجاز باشند.")
-                with self._connect() as db:
-                    cur = db.execute("INSERT INTO notes(title,content,created_at) VALUES(?,?,?)",
-                                     (title, content, self._now()))
-                result = {"ok": True, "note_id": cur.lastrowid, "title": title}
-            elif action == "note_list":
-                with self._connect() as db:
+                    result = {"ok": True, "tasks": rows}
+                elif action == "task_complete":
+                    task_id = int(args.get("task_id", 0))
+                    cur = db.execute(
+                        "UPDATE tasks SET status='completed' WHERE id=? AND status='open'",
+                        (task_id,))
+                    result = {"ok": cur.rowcount == 1, "task_id": task_id,
+                              "message": "وظیفه تکمیل شد." if cur.rowcount else
+                              "وظیفه باز با این شناسه پیدا نشد."}
+                elif action == "note_add":
+                    title = str(args.get("title", "")).strip()
+                    content = str(args.get("content", "")).strip()
+                    if not title or not content or len(title) > 200 or len(content) > 10000:
+                        raise ValueError("عنوان و متن یادداشت الزامی و باید در محدوده مجاز باشند.")
+                    cur = db.execute(
+                        "INSERT INTO notes(title,content,created_at) VALUES(?,?,?)",
+                        (title, content, self._now()))
+                    result = {"ok": True, "note_id": cur.lastrowid, "title": title}
+                elif action == "note_list":
                     rows = [dict(x) for x in db.execute(
                         "SELECT id,title,content,created_at FROM notes ORDER BY id DESC LIMIT 30")]
-                result = {"ok": True, "notes": rows}
-            elif action == "status":
-                with self._connect() as db:
-                    tasks = db.execute("SELECT COUNT(*) FROM tasks WHERE status='open'").fetchone()[0]
-                    done = db.execute("SELECT COUNT(*) FROM tasks WHERE status='completed'").fetchone()[0]
+                    result = {"ok": True, "notes": rows}
+                elif action == "status":
+                    tasks = db.execute(
+                        "SELECT COUNT(*) FROM tasks WHERE status='open'").fetchone()[0]
+                    done = db.execute(
+                        "SELECT COUNT(*) FROM tasks WHERE status='completed'").fetchone()[0]
                     notes = db.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
-                result = {"ok": True, "open_tasks": tasks, "completed_tasks": done, "notes": notes}
-            else:
-                raise ValueError("این ابزار در فهرست مجاز نیست.")
+                    result = {"ok": True, "open_tasks": tasks,
+                              "completed_tasks": done, "notes": notes}
+                else:
+                    raise ValueError("این ابزار در فهرست مجاز نیست.")
+                self._audit_in_transaction(db, action, args, result)
+            return result
         except (ValueError, TypeError, sqlite3.Error) as exc:
+            # A failed operation is rolled back first; record its failure separately.
             result = {"ok": False, "error": str(exc)}
-        self._audit(action, args, result)
-        return result
+            try:
+                with self._connect() as db:
+                    self._audit_in_transaction(db, action, args, result)
+            except sqlite3.Error:
+                # Do not report success if durable audit storage is unavailable.
+                return {"ok": False, "error": "ذخیره‌سازی محلی یا ثبت گزارش با خطا مواجه شد."}
+            return result
 
     def _call_model(self, user_text: str) -> dict:
         remaining = self._api_cooldown_until - time.monotonic()
@@ -276,6 +303,12 @@ class PersonalAgent:
         return "عملیات محلی انجام شد."
 
     def chat(self, user_text: str) -> str:
+        # Serialize turns within this process so identical concurrent requests
+        # cannot both pass the recent-request guard.
+        with self._chat_lock:
+            return self._chat_locked(user_text)
+
+    def _chat_locked(self, user_text: str) -> str:
         user_text = user_text.strip()
         if not user_text:
             return "پیام خالی است."
