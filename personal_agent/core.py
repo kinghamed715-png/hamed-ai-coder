@@ -425,7 +425,10 @@ class PersonalAgent:
         if len(user_text) > 4000:
             return "طول پیام بیش از حد مجاز است. حداکثر ۴۰۰۰ نویسه ارسال کن."
 
-        state, value, owner = self._claim_chat_request(user_text)
+        try:
+            state, value, owner = self._claim_chat_request(user_text)
+        except sqlite3.Error:
+            return "حافظه محلی در دسترس نیست یا موقتاً مشغول است؛ هیچ اقدامی اجرا نشد. کمی بعد دوباره تلاش کن."
         if state == "completed":
             return str(value or "")
         if state == "pending":
