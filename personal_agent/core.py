@@ -179,16 +179,25 @@ class PersonalAgent:
         return result
 
     def execute_tool(self, action: str, args: dict[str, Any] | None = None) -> dict:
-        args = args or {}
+        """Validate untrusted direct calls before entering the database transaction."""
+        audit_action = action if isinstance(action, str) else "invalid"
+        audit_args: dict[str, Any] = {}
         try:
+            if args is None:
+                args = {}
+            validated = self._validate_plan({"action": action, "args": args})
+            if validated["action"] == "respond":
+                raise ValueError("پاسخ مستقیم ابزار قابل اجرا نیست.")
+            audit_args = validated["args"]
             with self._connect() as db:
-                return self._execute_tool_in_transaction(db, action, args)
+                return self._execute_tool_in_transaction(
+                    db, validated["action"], validated["args"])
         except (ValueError, TypeError, sqlite3.Error) as exc:
             result = {"ok": False, "error": str(exc)}
             try:
                 with self._connect() as db:
-                    self._audit_in_transaction(db, action, args, result)
-            except sqlite3.Error:
+                    self._audit_in_transaction(db, audit_action, audit_args, result)
+            except (sqlite3.Error, TypeError, ValueError):
                 return {"ok": False, "error": "ذخیره‌سازی محلی یا ثبت گزارش با خطا مواجه شد."}
             return result
 
