@@ -109,6 +109,68 @@ class PersonalAgentTests(unittest.TestCase):
         self.assertEqual(second, first)
         model_call.assert_called_once()
 
+    def test_chat_tool_audit_history_and_completion_commit_atomically(self):
+        with patch.object(self.agent, "_call_model", return_value={
+            "action": "task_add", "args": {"title": "تراکنش یکپارچه"}
+        }):
+            answer = self.agent.chat("این کار را ثبت کن")
+        self.assertIn("با موفقیت ایجاد شد", answer)
+        with self.agent._connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE title='تراکنش یکپارچه'"
+            ).fetchone()[0], 1)
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM audit WHERE action='task_add'"
+            ).fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat").fetchone()[0], 2)
+            request = db.execute(
+                "SELECT status,answer FROM chat_requests WHERE request_text=?",
+                ("این کار را ثبت کن",),
+            ).fetchone()
+            self.assertEqual(request["status"], "completed")
+            self.assertEqual(request["answer"], answer)
+
+    def test_chat_history_failure_rolls_back_tool_and_audit(self):
+        with self.agent._connect() as db:
+            db.execute("""
+                CREATE TRIGGER reject_chat BEFORE INSERT ON chat
+                BEGIN SELECT RAISE(ABORT, 'chat storage unavailable'); END
+            """)
+        with patch.object(self.agent, "_call_model", return_value={
+            "action": "task_add", "args": {"title": "نباید نیمه‌کاره ثبت شود"}
+        }):
+            answer = self.agent.chat("ثبت اتمیک را آزمایش کن")
+        self.assertIn("ذخیره‌سازی امن", answer)
+        with self.agent._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM audit").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM chat").fetchone()[0], 0)
+            request = db.execute(
+                "SELECT status FROM chat_requests WHERE request_text=?",
+                ("ثبت اتمیک را آزمایش کن",),
+            ).fetchone()
+            self.assertEqual(request["status"], "pending")
+
+    def test_chat_audit_failure_rolls_back_tool_and_completion(self):
+        with self.agent._connect() as db:
+            db.execute("""
+                CREATE TRIGGER reject_chat_audit BEFORE INSERT ON audit
+                BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END
+            """)
+        with patch.object(self.agent, "_call_model", return_value={
+            "action": "task_add", "args": {"title": "بدون گزارش ثبت نشود"}
+        }):
+            answer = self.agent.chat("ثبت همراه گزارش را آزمایش کن")
+        self.assertIn("ذخیره‌سازی امن", answer)
+        with self.agent._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM audit").fetchone()[0], 0)
+            request = db.execute(
+                "SELECT status FROM chat_requests WHERE request_text=?",
+                ("ثبت همراه گزارش را آزمایش کن",),
+            ).fetchone()
+            self.assertEqual(request["status"], "pending")
+
     def test_disallowed_tool_is_rejected(self):
         result = self.agent.execute_tool("shell", {"command": "echo unsafe"})
         self.assertFalse(result["ok"])
