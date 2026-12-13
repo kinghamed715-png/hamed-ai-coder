@@ -205,6 +205,13 @@ class PersonalAgent:
         if action not in schemas:
             raise ValueError("اقدام در فهرست مجاز نیست.")
         schema = schemas[action]
+        required = {
+            "respond": {"message"}, "task_add": {"title"},
+            "task_list": set(), "task_complete": {"task_id"},
+            "note_add": {"title", "content"}, "note_list": set(), "status": set(),
+        }[action]
+        if not required.issubset(args):
+            raise ValueError("آرگومان ضروری برای این اقدام ارسال نشده است.")
         if set(args) - set(schema):
             raise ValueError("آرگومان اضافی یا غیرمجاز در خروجی مدل وجود دارد.")
         if action in ("task_list", "note_list", "status") and args:
