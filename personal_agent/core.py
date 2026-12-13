@@ -201,11 +201,11 @@ class PersonalAgent:
                     f"{result['completed_tasks']} وظیفه تکمیل‌شده و {result['notes']} یادداشت.")
         if action == "task_list":
             items = result.get("tasks", [])
-            return "فهرست وظایف خالی است." if not items else "\\n".join(
+            return "فهرست وظایف خالی است." if not items else "\n".join(
                 f"{x['id']}. {x['title']} — {x['status']}" for x in items)
         if action == "note_list":
             items = result.get("notes", [])
-            return "هنوز یادداشتی ثبت نشده است." if not items else "\\n".join(
+            return "هنوز یادداشتی ثبت نشده است." if not items else "\n".join(
                 f"{x['id']}. {x['title']}" for x in items)
         return "عملیات محلی انجام شد."
 
