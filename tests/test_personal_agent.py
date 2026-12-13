@@ -31,6 +31,14 @@ class PersonalAgentTests(unittest.TestCase):
         self.assertTrue(done["ok"])
         self.assertEqual(self.agent.execute_tool("status")["open_tasks"], 0)
 
+    def test_task_complete_rejects_boolean_id_at_execution_boundary(self):
+        added = self.agent.execute_tool("task_add", {"title": "نباید تکمیل شود"})
+        result = self.agent.execute_tool("task_complete", {"task_id": True})
+        self.assertFalse(result["ok"])
+        tasks = self.agent.execute_tool("task_list")["tasks"]
+        task = next(item for item in tasks if item["id"] == added["task_id"])
+        self.assertEqual(task["status"], "open")
+
     def test_notes_and_audit(self):
         self.assertTrue(self.agent.execute_tool("note_add", {"title": "ایده", "content": "فروش آنلاین"})["ok"])
         self.assertEqual(len(self.agent.execute_tool("note_list")["notes"]), 1)
