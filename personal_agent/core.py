@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -45,6 +46,7 @@ class PersonalAgent:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.api_key = api_key if api_key is not None else os.getenv("AI_API_KEY", "")
         self.model = model or os.getenv("AI_MODEL", "openai/gpt-oss-120b")
+        self._api_cooldown_until = 0.0
         self._init_db()
 
     @contextmanager
@@ -144,6 +146,10 @@ class PersonalAgent:
         return result
 
     def _call_model(self, user_text: str) -> dict:
+        remaining = self._api_cooldown_until - time.monotonic()
+        if remaining > 0:
+            return {"action": "respond", "args": {"message":
+                f"برای جلوگیری از درخواست اضافی، ارتباط AI موقتاً متوقف است. حدود {int(remaining) + 1} ثانیه دیگر تلاش کن."}}
         if not self.api_key:
             return {"action": "respond", "args": {"message": "کلید AI_API_KEY در فایل .env تنظیم نشده است."}}
         history = []
@@ -160,6 +166,11 @@ class PersonalAgent:
                       "response_format": {"type": "json_object"}}, timeout=60)
             if response.status_code == 429:
                 retry_after = response.headers.get("Retry-After")
+                try:
+                    cooldown = min(max(float(retry_after), 1.0), 300.0) if retry_after else 30.0
+                except (TypeError, ValueError):
+                    cooldown = 30.0
+                self._api_cooldown_until = time.monotonic() + cooldown
                 detail = ""
                 try:
                     detail = response.json().get("error", {}).get("message", "")
@@ -260,6 +271,19 @@ class PersonalAgent:
         user_text = user_text.strip()
         if not user_text:
             return "پیام خالی است."
+        # Idempotency guard: do not repeat a recent identical request/action.
+        with self._connect() as db:
+            recent = [dict(x) for x in db.execute(
+                "SELECT role,content,created_at FROM chat ORDER BY id DESC LIMIT 2")]
+        if (len(recent) == 2 and recent[0]["role"] == "assistant"
+                and recent[1]["role"] == "user" and recent[1]["content"] == user_text):
+            try:
+                age = (datetime.now(timezone.utc) -
+                       datetime.fromisoformat(recent[1]["created_at"])).total_seconds()
+            except ValueError:
+                age = 999999
+            if 0 <= age <= 30:
+                return recent[0]["content"]
         # One model call per user turn; format local tool results without another API call.
         plan = self._call_model(user_text)
         action, args = plan.get("action"), plan.get("args", {})
