@@ -15,7 +15,7 @@ Required environment variables (reuse the existing project configuration):
 - `AI_API_KEY`: API key for the configured Groq-compatible endpoint.
 - `AI_MODEL`: optional; defaults to `openai/gpt-oss-120b`.
 
-The existing project already loads `.env` through python-dotenv when importing `main.py`; for standalone use, load it in your shell or install python-dotenv and load it before launching. The agent stores its SQLite database under `personal_agent/data/`.
+The agent loads the project's root `.env` automatically when `python-dotenv` is installed. Install it with `python -m pip install python-dotenv` if it is not already available. The agent stores its SQLite database under `personal_agent/data/`.
 
 ## Initial capabilities
 
