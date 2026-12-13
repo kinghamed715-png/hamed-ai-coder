@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import hashlib
 from email.utils import parsedate_to_datetime
 import sqlite3
 import time
@@ -97,6 +98,16 @@ class PersonalAgent:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     role TEXT NOT NULL, content TEXT NOT NULL,
                     created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS chat_requests (
+                    request_hash TEXT PRIMARY KEY,
+                    request_text TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK(status IN ('pending','completed')),
+                    owner_token TEXT NOT NULL,
+                    lease_until REAL NOT NULL,
+                    answer TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
                 );
             """)
 
@@ -305,9 +316,70 @@ class PersonalAgent:
                 f"{x['id']}. {x['title']}" for x in items)
         return "عملیات محلی انجام شد."
 
+    def _claim_chat_request(self, user_text: str) -> tuple[str, str | None, str | None]:
+        """Claim a request across processes using a SQLite write transaction."""
+        request_hash = hashlib.sha256(user_text.encode("utf-8")).hexdigest()
+        owner = uuid.uuid4().hex
+        now = time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT request_text,status,owner_token,lease_until,answer,updated_at "
+                "FROM chat_requests WHERE request_hash=?", (request_hash,)
+            ).fetchone()
+            if row is not None and row["request_text"] != user_text:
+                # Defensive collision handling; never treat different text as a duplicate.
+                request_hash = hashlib.sha256(
+                    (request_hash + user_text).encode("utf-8")
+                ).hexdigest()
+                row = db.execute(
+                    "SELECT request_text,status,owner_token,lease_until,answer,updated_at "
+                    "FROM chat_requests WHERE request_hash=?", (request_hash,)
+                ).fetchone()
+            if row is not None and row["status"] == "completed" and now - row["updated_at"] <= 30:
+                return "completed", row["answer"], None
+            if row is not None and row["status"] == "pending" and row["lease_until"] > now:
+                return "pending", None, None
+            if row is None:
+                db.execute(
+                    "INSERT INTO chat_requests(request_hash,request_text,status,owner_token,"
+                    "lease_until,answer,created_at,updated_at) VALUES(?,?, 'pending', ?, ?, NULL, ?, ?)",
+                    (request_hash, user_text, owner, now + 180, now, now),
+                )
+            else:
+                db.execute(
+                    "UPDATE chat_requests SET status='pending',owner_token=?,lease_until=?,"
+                    "answer=NULL,updated_at=? WHERE request_hash=?",
+                    (owner, now + 180, now, request_hash),
+                )
+        return "claimed", request_hash, owner
+
+    def _finish_chat_request(self, request_hash: str, owner: str,
+                             user_text: str, answer: str) -> bool:
+        """Persist both chat messages and request completion atomically."""
+        now = time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            cur = db.execute(
+                "UPDATE chat_requests SET status='completed',answer=?,lease_until=0,updated_at=? "
+                "WHERE request_hash=? AND owner_token=? AND status='pending'",
+                (answer, now, request_hash, owner),
+            )
+            if cur.rowcount != 1:
+                return False
+            db.execute(
+                "INSERT INTO chat(role,content,created_at) VALUES('user',?,?)",
+                (user_text, self._now()),
+            )
+            db.execute(
+                "INSERT INTO chat(role,content,created_at) VALUES('assistant',?,?)",
+                (answer, self._now()),
+            )
+        return True
+
     def chat(self, user_text: str) -> str:
-        # Serialize turns within this process so identical concurrent requests
-        # cannot both pass the recent-request guard.
+        # The SQLite claim below coordinates separate processes; this lock also
+        # avoids duplicate work between threads in the same agent instance.
         with self._chat_lock:
             return self._chat_locked(user_text)
 
@@ -317,20 +389,16 @@ class PersonalAgent:
             return "پیام خالی است."
         if len(user_text) > 4000:
             return "طول پیام بیش از حد مجاز است. حداکثر ۴۰۰۰ نویسه ارسال کن."
-        # Idempotency guard: do not repeat a recent identical request/action.
-        with self._connect() as db:
-            recent = [dict(x) for x in db.execute(
-                "SELECT role,content,created_at FROM chat ORDER BY id DESC LIMIT 2")]
-        if (len(recent) == 2 and recent[0]["role"] == "assistant"
-                and recent[1]["role"] == "user" and recent[1]["content"] == user_text):
-            try:
-                age = (datetime.now(timezone.utc) -
-                       datetime.fromisoformat(recent[1]["created_at"])).total_seconds()
-            except ValueError:
-                age = 999999
-            if 0 <= age <= 30:
-                return recent[0]["content"]
-        # One model call per user turn; format local tool results without another API call.
+
+        state, value, owner = self._claim_chat_request(user_text)
+        if state == "completed":
+            return str(value or "")
+        if state == "pending":
+            return "این درخواست در حال پردازش است؛ برای جلوگیری از اجرای تکراری، کمی بعد دوباره بررسی کن."
+
+        request_hash = str(value)
+        owner_token = str(owner)
+        # One model call per claimed turn; only the process holding the lease may act.
         plan = self._call_model(user_text)
         action, args = plan.get("action"), plan.get("args", {})
         if action == "respond":
@@ -338,7 +406,7 @@ class PersonalAgent:
         else:
             result = self.execute_tool(str(action), args if isinstance(args, dict) else {})
             answer = self._format_tool_result(str(action), result)
-        with self._connect() as db:
-            db.execute("INSERT INTO chat(role,content,created_at) VALUES('user',?,?)", (user_text, self._now()))
-            db.execute("INSERT INTO chat(role,content,created_at) VALUES('assistant',?,?)", (answer, self._now()))
+
+        if not self._finish_chat_request(request_hash, owner_token, user_text, answer):
+            return "مالکیت پردازش درخواست تغییر کرده است؛ نتیجه برای جلوگیری از ثبت تکراری ذخیره نشد."
         return answer
