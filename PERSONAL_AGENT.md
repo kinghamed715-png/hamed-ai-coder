@@ -27,7 +27,7 @@ The agent loads the project's root `.env` automatically when `python-dotenv` is 
 - Reject oversized user messages and oversized model/API responses before processing.
 - Parse both numeric and HTTP-date `Retry-After` headers and temporarily cool down after HTTP 429.
 - Keep raw network exception details out of user-facing messages.
-- Avoid repeating an identical recent request within the local 30-second guard; concurrent turns are serialized within one running process.
+- Store request claims in SQLite so separate agent instances/processes sharing the same database can detect an identical request already being processed or recently completed. Pending claims use a 180-second lease.
 - Configure SQLite with WAL journaling, a 10-second busy timeout, foreign-key enforcement, and FULL synchronous durability.
 - Commit each local tool operation and its audit record in the same transaction, so an audit-write failure rolls back the associated change.
 
@@ -41,6 +41,6 @@ Routine local actions in the allowlist execute without asking each time. This is
 python -m unittest tests.test_personal_agent -v
 ```
 
-Concurrency note: the chat lock and 30-second duplicate guard protect a single running process. They do not yet provide cross-process idempotency if multiple CLI/API workers share the same database. WAL improves reader/writer coexistence but SQLite still serializes writers.
+Concurrency and recovery note: SQLite request claims coordinate separate processes that share this database. A pending claim expires after 180 seconds so a crashed worker does not block a request forever. There remains a narrow crash window after a tool transaction commits but before the chat request is marked completed; a retry after lease expiry could repeat that tool action. Full crash-proof exactly-once execution requires committing the tool effect, audit entry, chat messages, and request completion in one transaction; that is the next hardening step. WAL improves reader/writer coexistence, while SQLite still serializes writers.
 
-Version: 0.1.2 — transactional audit, safer SQLite configuration, and process-local concurrent-turn protection.
+Version: 0.1.3 — persistent cross-process request claims and replay protection.
