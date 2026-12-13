@@ -109,6 +109,29 @@ class PersonalAgentTests(unittest.TestCase):
         self.assertEqual(second, first)
         model_call.assert_called_once()
 
+    def test_expired_pending_request_is_recovered_after_worker_crash(self):
+        state, request_hash, owner = self.agent._claim_chat_request(
+            "درخواست باقی‌مانده از پردازش قبلی")
+        self.assertEqual(state, "claimed")
+        with self.agent._connect() as db:
+            db.execute(
+                "UPDATE chat_requests SET lease_until=0 WHERE request_hash=?",
+                (request_hash,),
+            )
+        with patch.object(self.agent, "_call_model", return_value={
+            "action": "respond", "args": {"message": "درخواست بازیابی شد"}
+        }) as model_call:
+            answer = self.agent.chat("درخواست باقی‌مانده از پردازش قبلی")
+        self.assertEqual(answer, "درخواست بازیابی شد")
+        model_call.assert_called_once()
+        with self.agent._connect() as db:
+            row = db.execute(
+                "SELECT status,owner_token FROM chat_requests WHERE request_hash=?",
+                (request_hash,),
+            ).fetchone()
+            self.assertEqual(row["status"], "completed")
+            self.assertNotEqual(row["owner_token"], owner)
+
     def test_chat_tool_audit_history_and_completion_commit_atomically(self):
         with patch.object(self.agent, "_call_model", return_value={
             "action": "task_add", "args": {"title": "تراکنش یکپارچه"}
