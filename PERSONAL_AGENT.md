@@ -40,7 +40,7 @@ Routine local actions in the allowlist execute without asking each time. This is
 ## Tests
 
 ```bash
-python -m unittest tests.test_personal_agent -v
+python -m unittest discover -s tests -v
 ```
 
 Concurrency and recovery note: SQLite request claims coordinate separate processes that share this database. A pending claim expires after 180 seconds so a crashed worker does not block a request forever. Chat-driven local actions now share one transaction with their audit entry, conversation history, and request-completion marker. If the process stops before that transaction commits, SQLite rolls back all of those changes; after the 180-second pending lease expires, a retry can safely claim and run the request again. The external model call itself is not transactional, so a crash during a model request can still lead to a second API call, but no local tool effect is committed before the atomic database transaction. WAL improves reader/writer coexistence, while SQLite still serializes writers.
