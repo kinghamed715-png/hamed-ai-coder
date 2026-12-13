@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -46,10 +47,16 @@ class PersonalAgent:
         self.model = model or os.getenv("AI_MODEL", "openai/gpt-oss-120b")
         self._init_db()
 
+    @contextmanager
     def _connect(self):
+        """Yield a SQLite connection and always close it after the transaction."""
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _init_db(self):
         with self._connect() as db:
@@ -151,6 +158,25 @@ class PersonalAgent:
                 headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
                 json={"model": self.model, "messages": messages,
                       "response_format": {"type": "json_object"}}, timeout=60)
+            if response.status_code == 429:
+                retry_after = response.headers.get("Retry-After")
+                detail = ""
+                try:
+                    detail = response.json().get("error", {}).get("message", "")
+                except (ValueError, AttributeError):
+                    pass
+                suffix = f" جزئیات سرویس: {detail}" if detail else ""
+                wait = f" زمان پیشنهادی انتظار: {retry_after} ثانیه." if retry_after else " کمی صبر کن و دوباره تلاش کن."
+                return {"action": "respond", "args": {"message":
+                    "سرویس هوش مصنوعی محدودیت تعداد درخواست اعمال کرده است (429)." + suffix + wait}}
+            if response.status_code in (401, 403):
+                detail = ""
+                try:
+                    detail = response.json().get("error", {}).get("message", "")
+                except (ValueError, AttributeError):
+                    pass
+                return {"action": "respond", "args": {"message":
+                    f"دسترسی API رد شد ({response.status_code}). کلید و مجوزهای پروژه/مدل را بررسی کن. {detail}".strip()}}
             response.raise_for_status()
             raw = response.json()["choices"][0]["message"]["content"]
             plan = json.loads(raw)
@@ -160,22 +186,41 @@ class PersonalAgent:
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
             return {"action": "respond", "args": {"message": f"خطا در ارتباط با مدل یا پردازش پاسخ: {exc}"}}
 
+    @staticmethod
+    def _format_tool_result(action: str, result: dict) -> str:
+        if not result.get("ok"):
+            return "اقدام انجام نشد: " + str(result.get("error", result.get("message", "خطای نامشخص")))
+        if action == "task_add":
+            return f"وظیفه با موفقیت ایجاد شد. شناسهٔ کار {result['task_id']} است."
+        if action == "task_complete":
+            return str(result.get("message", "وضعیت وظیفه به‌روزرسانی شد."))
+        if action == "note_add":
+            return f"یادداشت با موفقیت ذخیره شد. شناسهٔ یادداشت {result['note_id']} است."
+        if action == "status":
+            return (f"وضعیت: {result['open_tasks']} وظیفه باز، "
+                    f"{result['completed_tasks']} وظیفه تکمیل‌شده و {result['notes']} یادداشت.")
+        if action == "task_list":
+            items = result.get("tasks", [])
+            return "فهرست وظایف خالی است." if not items else "\\n".join(
+                f"{x['id']}. {x['title']} — {x['status']}" for x in items)
+        if action == "note_list":
+            items = result.get("notes", [])
+            return "هنوز یادداشتی ثبت نشده است." if not items else "\\n".join(
+                f"{x['id']}. {x['title']}" for x in items)
+        return "عملیات محلی انجام شد."
+
     def chat(self, user_text: str) -> str:
         user_text = user_text.strip()
         if not user_text:
             return "پیام خالی است."
+        # One model call per user turn; format local tool results without another API call.
         plan = self._call_model(user_text)
         action, args = plan.get("action"), plan.get("args", {})
         if action == "respond":
             answer = str(args.get("message", "پاسخ معتبری دریافت نشد."))
         else:
-            result = self.execute_tool(str(action), args)
-            if not result.get("ok"):
-                answer = "اقدام انجام نشد: " + str(result.get("error", result.get("message", "خطای نامشخص")))
-            else:
-                follow = self._call_model("نتیجه ابزار مجاز:\\n" + json.dumps(result, ensure_ascii=False)
-                                          + "\\nاکنون نتیجه را فارسی به کاربر گزارش کن. فقط respond برگردان.")
-                answer = str(follow.get("args", {}).get("message", json.dumps(result, ensure_ascii=False)))
+            result = self.execute_tool(str(action), args if isinstance(args, dict) else {})
+            answer = self._format_tool_result(str(action), result)
         with self._connect() as db:
             db.execute("INSERT INTO chat(role,content,created_at) VALUES('user',?,?)", (user_text, self._now()))
             db.execute("INSERT INTO chat(role,content,created_at) VALUES('assistant',?,?)", (answer, self._now()))
