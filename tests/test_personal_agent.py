@@ -194,6 +194,38 @@ class PersonalAgentTests(unittest.TestCase):
             ).fetchone()
             self.assertEqual(request["status"], "pending")
 
+    def test_sqlite_writer_stress_across_independent_agent_instances(self):
+        agents = [
+            PersonalAgent(self.agent.db_path, api_key="")
+            for _ in range(8)
+        ]
+        jobs = [
+            (agents[index % len(agents)], index)
+            for index in range(64)
+        ]
+
+        def write_task(job):
+            agent, index = job
+            return agent.execute_tool("task_add", {
+                "title": f"بارگذاری هم‌زمان {index}",
+                "details": "آزمون فشار SQLite",
+            })
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(write_task, jobs))
+
+        self.assertTrue(all(result["ok"] for result in results))
+        with self.agent._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 64)
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM audit WHERE action='task_add'").fetchone()[0],
+                64,
+            )
+            self.assertEqual(
+                db.execute("SELECT COUNT(DISTINCT title) FROM tasks").fetchone()[0],
+                64,
+            )
+
     def test_disallowed_tool_is_rejected(self):
         result = self.agent.execute_tool("shell", {"command": "echo unsafe"})
         self.assertFalse(result["ok"])
