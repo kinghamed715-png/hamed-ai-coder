@@ -39,6 +39,16 @@ class PersonalAgentTests(unittest.TestCase):
         task = next(item for item in tasks if item["id"] == added["task_id"])
         self.assertEqual(task["status"], "open")
 
+    def test_execute_tool_rejects_non_mapping_arguments_without_crashing(self):
+        result = self.agent.execute_tool("task_add", ["عنوان نامعتبر"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.agent.execute_tool("task_list")["tasks"], [])
+
+    def test_execute_tool_rejects_non_string_task_fields(self):
+        result = self.agent.execute_tool("task_add", {"title": 123})
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.agent.execute_tool("task_list")["tasks"], [])
+
     def test_notes_and_audit(self):
         self.assertTrue(self.agent.execute_tool("note_add", {"title": "ایده", "content": "فروش آنلاین"})["ok"])
         self.assertEqual(len(self.agent.execute_tool("note_list")["notes"]), 1)
