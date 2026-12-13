@@ -24,6 +24,10 @@ The agent loads the project's root `.env` automatically when `python-dotenv` is 
 - Report open/completed task and note counts.
 - Keep a local conversation history and append-only action audit records.
 - Select one allowlisted tool per model turn and report its result.
+- Reject oversized user messages and oversized model/API responses before processing.
+- Parse both numeric and HTTP-date `Retry-After` headers and temporarily cool down after HTTP 429.
+- Keep raw network exception details out of user-facing messages.
+- Avoid repeating an identical recent request within the local 30-second guard.
 
 ## Autonomy and safety boundary
 
@@ -35,4 +39,4 @@ Routine local actions in the allowlist execute without asking each time. This is
 python -m unittest tests.test_personal_agent -v
 ```
 
-Version: 0.1.0 — initial local personal-agent foundation.
+Version: 0.1.1 — hardened API handling, bounded input/output, and expanded safety tests.
