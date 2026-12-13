@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from personal_agent.core import PersonalAgent
@@ -37,6 +38,20 @@ class PersonalAgentTests(unittest.TestCase):
 
     def test_empty_title_rejected(self):
         self.assertFalse(self.agent.execute_tool("task_add", {"title": " "})["ok"])
+
+    def test_tool_result_does_not_require_second_model_call(self):
+        with patch.object(self.agent, "_call_model", return_value={
+            "action": "task_add", "args": {"title": "کار آزمایشی"}
+        }) as model_call:
+            answer = self.agent.chat("یک وظیفه ثبت کن")
+        self.assertIn("با موفقیت ایجاد شد", answer)
+        self.assertEqual(model_call.call_count, 1)
+
+    def test_status_result_is_formatted_in_persian(self):
+        result = self.agent.execute_tool("status")
+        answer = self.agent._format_tool_result("status", result)
+        self.assertIn("وظیفه باز", answer)
+        self.assertIn("یادداشت", answer)
 
 
 if __name__ == "__main__":
