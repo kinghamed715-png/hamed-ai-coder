@@ -27,7 +27,9 @@ The agent loads the project's root `.env` automatically when `python-dotenv` is 
 - Reject oversized user messages and oversized model/API responses before processing.
 - Parse both numeric and HTTP-date `Retry-After` headers and temporarily cool down after HTTP 429.
 - Keep raw network exception details out of user-facing messages.
-- Avoid repeating an identical recent request within the local 30-second guard.
+- Avoid repeating an identical recent request within the local 30-second guard; concurrent turns are serialized within one running process.
+- Configure SQLite with WAL journaling, a 10-second busy timeout, foreign-key enforcement, and FULL synchronous durability.
+- Commit each local tool operation and its audit record in the same transaction, so an audit-write failure rolls back the associated change.
 
 ## Autonomy and safety boundary
 
@@ -39,4 +41,6 @@ Routine local actions in the allowlist execute without asking each time. This is
 python -m unittest tests.test_personal_agent -v
 ```
 
-Version: 0.1.1 — hardened API handling, bounded input/output, and expanded safety tests.
+Concurrency note: the chat lock and 30-second duplicate guard protect a single running process. They do not yet provide cross-process idempotency if multiple CLI/API workers share the same database. WAL improves reader/writer coexistence but SQLite still serializes writers.
+
+Version: 0.1.2 — transactional audit, safer SQLite configuration, and process-local concurrent-turn protection.
