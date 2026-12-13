@@ -125,65 +125,67 @@ class PersonalAgent:
              json.dumps(result, ensure_ascii=False), PersonalAgent._now()),
         )
 
+    def _execute_tool_in_transaction(self, db: sqlite3.Connection,
+                                     action: str, args: dict[str, Any]) -> dict:
+        """Execute one allowlisted tool and write its audit row in the caller's transaction."""
+        if action == "task_add":
+            title = str(args.get("title", "")).strip()
+            details = str(args.get("details", "")).strip()
+            if not title or len(title) > 200 or len(details) > 4000:
+                raise ValueError("عنوان وظیفه الزامی است و طول ورودی معتبر باشد.")
+            cur = db.execute(
+                "INSERT INTO tasks(title,details,created_at) VALUES(?,?,?)",
+                (title, details, self._now()))
+            result = {"ok": True, "task_id": cur.lastrowid, "title": title}
+        elif action == "task_list":
+            rows = [dict(x) for x in db.execute(
+                "SELECT id,title,details,status,created_at FROM tasks ORDER BY id DESC LIMIT 50")]
+            result = {"ok": True, "tasks": rows}
+        elif action == "task_complete":
+            task_id = int(args.get("task_id", 0))
+            cur = db.execute(
+                "UPDATE tasks SET status='completed' WHERE id=? AND status='open'",
+                (task_id,))
+            result = {"ok": cur.rowcount == 1, "task_id": task_id,
+                      "message": "وظیفه تکمیل شد." if cur.rowcount else
+                      "وظیفه باز با این شناسه پیدا نشد."}
+        elif action == "note_add":
+            title = str(args.get("title", "")).strip()
+            content = str(args.get("content", "")).strip()
+            if not title or not content or len(title) > 200 or len(content) > 10000:
+                raise ValueError("عنوان و متن یادداشت الزامی و باید در محدوده مجاز باشند.")
+            cur = db.execute(
+                "INSERT INTO notes(title,content,created_at) VALUES(?,?,?)",
+                (title, content, self._now()))
+            result = {"ok": True, "note_id": cur.lastrowid, "title": title}
+        elif action == "note_list":
+            rows = [dict(x) for x in db.execute(
+                "SELECT id,title,content,created_at FROM notes ORDER BY id DESC LIMIT 30")]
+            result = {"ok": True, "notes": rows}
+        elif action == "status":
+            tasks = db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE status='open'").fetchone()[0]
+            done = db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE status='completed'").fetchone()[0]
+            notes = db.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+            result = {"ok": True, "open_tasks": tasks,
+                      "completed_tasks": done, "notes": notes}
+        else:
+            raise ValueError("این ابزار در فهرست مجاز نیست.")
+        self._audit_in_transaction(db, action, args, result)
+        return result
+
     def execute_tool(self, action: str, args: dict[str, Any] | None = None) -> dict:
         args = args or {}
         try:
-            # The state change/read and its audit entry commit or roll back together.
             with self._connect() as db:
-                if action == "task_add":
-                    title = str(args.get("title", "")).strip()
-                    details = str(args.get("details", "")).strip()
-                    if not title or len(title) > 200 or len(details) > 4000:
-                        raise ValueError("عنوان وظیفه الزامی است و طول ورودی معتبر باشد.")
-                    cur = db.execute(
-                        "INSERT INTO tasks(title,details,created_at) VALUES(?,?,?)",
-                        (title, details, self._now()))
-                    result = {"ok": True, "task_id": cur.lastrowid, "title": title}
-                elif action == "task_list":
-                    rows = [dict(x) for x in db.execute(
-                        "SELECT id,title,details,status,created_at FROM tasks ORDER BY id DESC LIMIT 50")]
-                    result = {"ok": True, "tasks": rows}
-                elif action == "task_complete":
-                    task_id = int(args.get("task_id", 0))
-                    cur = db.execute(
-                        "UPDATE tasks SET status='completed' WHERE id=? AND status='open'",
-                        (task_id,))
-                    result = {"ok": cur.rowcount == 1, "task_id": task_id,
-                              "message": "وظیفه تکمیل شد." if cur.rowcount else
-                              "وظیفه باز با این شناسه پیدا نشد."}
-                elif action == "note_add":
-                    title = str(args.get("title", "")).strip()
-                    content = str(args.get("content", "")).strip()
-                    if not title or not content or len(title) > 200 or len(content) > 10000:
-                        raise ValueError("عنوان و متن یادداشت الزامی و باید در محدوده مجاز باشند.")
-                    cur = db.execute(
-                        "INSERT INTO notes(title,content,created_at) VALUES(?,?,?)",
-                        (title, content, self._now()))
-                    result = {"ok": True, "note_id": cur.lastrowid, "title": title}
-                elif action == "note_list":
-                    rows = [dict(x) for x in db.execute(
-                        "SELECT id,title,content,created_at FROM notes ORDER BY id DESC LIMIT 30")]
-                    result = {"ok": True, "notes": rows}
-                elif action == "status":
-                    tasks = db.execute(
-                        "SELECT COUNT(*) FROM tasks WHERE status='open'").fetchone()[0]
-                    done = db.execute(
-                        "SELECT COUNT(*) FROM tasks WHERE status='completed'").fetchone()[0]
-                    notes = db.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
-                    result = {"ok": True, "open_tasks": tasks,
-                              "completed_tasks": done, "notes": notes}
-                else:
-                    raise ValueError("این ابزار در فهرست مجاز نیست.")
-                self._audit_in_transaction(db, action, args, result)
-            return result
+                return self._execute_tool_in_transaction(db, action, args)
         except (ValueError, TypeError, sqlite3.Error) as exc:
-            # A failed operation is rolled back first; record its failure separately.
             result = {"ok": False, "error": str(exc)}
             try:
                 with self._connect() as db:
                     self._audit_in_transaction(db, action, args, result)
             except sqlite3.Error:
-                # Do not report success if durable audit storage is unavailable.
                 return {"ok": False, "error": "ذخیره‌سازی محلی یا ثبت گزارش با خطا مواجه شد."}
             return result
 
@@ -354,19 +356,40 @@ class PersonalAgent:
                 )
         return "claimed", request_hash, owner
 
-    def _finish_chat_request(self, request_hash: str, owner: str,
-                             user_text: str, answer: str) -> bool:
-        """Persist both chat messages and request completion atomically."""
+    def _commit_chat_turn(self, request_hash: str, owner: str,
+                          user_text: str, plan: dict) -> tuple[bool, str]:
+        """Commit tool effect, audit, chat history, and request completion atomically."""
         now = time.time()
+        action = plan.get("action")
+        args = plan.get("args", {})
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            claim = db.execute(
+                "SELECT status,owner_token,lease_until FROM chat_requests WHERE request_hash=?",
+                (request_hash,),
+            ).fetchone()
+            if (claim is None or claim["status"] != "pending"
+                    or claim["owner_token"] != owner or claim["lease_until"] <= now):
+                return False, "مالکیت یا مهلت پردازش درخواست معتبر نیست."
+
+            if action == "respond":
+                answer = str(args.get("message", "پاسخ معتبری دریافت نشد."))
+            else:
+                try:
+                    result = self._execute_tool_in_transaction(
+                        db, str(action), args if isinstance(args, dict) else {})
+                except (ValueError, TypeError) as exc:
+                    result = {"ok": False, "error": str(exc)}
+                    self._audit_in_transaction(db, str(action), args, result)
+                answer = self._format_tool_result(str(action), result)
+
             cur = db.execute(
                 "UPDATE chat_requests SET status='completed',answer=?,lease_until=0,updated_at=? "
                 "WHERE request_hash=? AND owner_token=? AND status='pending'",
                 (answer, now, request_hash, owner),
             )
             if cur.rowcount != 1:
-                return False
+                raise sqlite3.IntegrityError("chat request ownership changed during commit")
             db.execute(
                 "INSERT INTO chat(role,content,created_at) VALUES('user',?,?)",
                 (user_text, self._now()),
@@ -375,7 +398,7 @@ class PersonalAgent:
                 "INSERT INTO chat(role,content,created_at) VALUES('assistant',?,?)",
                 (answer, self._now()),
             )
-        return True
+        return True, answer
 
     def chat(self, user_text: str) -> str:
         # The SQLite claim below coordinates separate processes; this lock also
@@ -398,15 +421,14 @@ class PersonalAgent:
 
         request_hash = str(value)
         owner_token = str(owner)
-        # One model call per claimed turn; only the process holding the lease may act.
+        # One model call per claimed turn. The local effect, audit, chat history,
+        # and completed request marker are committed in one SQLite transaction.
         plan = self._call_model(user_text)
-        action, args = plan.get("action"), plan.get("args", {})
-        if action == "respond":
-            answer = str(args.get("message", "پاسخ معتبری دریافت نشد."))
-        else:
-            result = self.execute_tool(str(action), args if isinstance(args, dict) else {})
-            answer = self._format_tool_result(str(action), result)
-
-        if not self._finish_chat_request(request_hash, owner_token, user_text, answer):
-            return "مالکیت پردازش درخواست تغییر کرده است؛ نتیجه برای جلوگیری از ثبت تکراری ذخیره نشد."
+        try:
+            committed, answer = self._commit_chat_turn(
+                request_hash, owner_token, user_text, plan)
+        except sqlite3.Error:
+            return "ذخیره‌سازی امن درخواست انجام نشد؛ عملیات محلی ثبت نشده است. کمی بعد دوباره تلاش کن."
+        if not committed:
+            return answer
         return answer
