@@ -182,23 +182,12 @@ class PersonalAgent:
                     except (TypeError, ValueError, OverflowError):
                         cooldown = 30.0
                 self._api_cooldown_until = time.monotonic() + cooldown
-                detail = ""
-                try:
-                    detail = response.json().get("error", {}).get("message", "")
-                except (ValueError, AttributeError):
-                    pass
-                suffix = f" جزئیات سرویس: {detail}" if detail else ""
-                wait = f" زمان پیشنهادی انتظار: {retry_after} ثانیه." if retry_after else " کمی صبر کن و دوباره تلاش کن."
+                wait = f" زمان پیشنهادی انتظار: {int(cooldown)} ثانیه." if retry_after else " کمی صبر کن و دوباره تلاش کن."
                 return {"action": "respond", "args": {"message":
-                    "سرویس هوش مصنوعی محدودیت تعداد درخواست اعمال کرده است (429)." + suffix + wait}}
+                    "سرویس هوش مصنوعی محدودیت تعداد درخواست اعمال کرده است (429)." + wait}}
             if response.status_code in (401, 403):
-                detail = ""
-                try:
-                    detail = response.json().get("error", {}).get("message", "")
-                except (ValueError, AttributeError):
-                    pass
                 return {"action": "respond", "args": {"message":
-                    f"دسترسی API رد شد ({response.status_code}). کلید و مجوزهای پروژه/مدل را بررسی کن. {detail}".strip()}}
+                    f"دسترسی API رد شد ({response.status_code}). کلید و مجوزهای پروژه/مدل را بررسی کن."}}
             response.raise_for_status()
             # Bound untrusted model output before parsing it.
             response_text = response.text
