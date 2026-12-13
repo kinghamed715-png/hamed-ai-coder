@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Thread
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 import requests
@@ -67,6 +68,46 @@ class PersonalAgentTests(unittest.TestCase):
         self.assertEqual(model_call.call_count, 1)
         with self.agent._connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0], 1)
+
+    def test_separate_agent_instances_share_pending_request_claim(self):
+        other = PersonalAgent(self.agent.db_path, api_key="")
+        entered_model = Event()
+        release_model = Event()
+        model_calls = []
+
+        def delayed_plan(_text):
+            model_calls.append(1)
+            entered_model.set()
+            self.assertTrue(release_model.wait(timeout=5))
+            return {"action": "task_add", "args": {"title": "در چند پردازش فقط یک بار"}}
+
+        with patch.object(self.agent, "_call_model", side_effect=delayed_plan):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                first = pool.submit(self.agent.chat, "ثبت درخواست چند پردازشی")
+                self.assertTrue(entered_model.wait(timeout=5))
+                second = other.chat("ثبت درخواست چند پردازشی")
+                release_model.set()
+                first_answer = first.result(timeout=5)
+
+        self.assertIn("در حال پردازش", second)
+        self.assertIn("با موفقیت ایجاد شد", first_answer)
+        self.assertEqual(len(model_calls), 1)
+        with self.agent._connect() as db:
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) FROM tasks WHERE title=?",
+                ("در چند پردازش فقط یک بار",)
+            ).fetchone()[0], 1)
+
+    def test_completed_request_replay_works_across_agent_instances(self):
+        other = PersonalAgent(self.agent.db_path, api_key="")
+        with patch.object(self.agent, "_call_model", return_value={
+            "action": "respond", "args": {"message": "پاسخ ثبت‌شده"}
+        }) as model_call:
+            first = self.agent.chat("یک پاسخ ثابت بده")
+            second = other.chat("یک پاسخ ثابت بده")
+        self.assertEqual(first, "پاسخ ثبت‌شده")
+        self.assertEqual(second, first)
+        model_call.assert_called_once()
 
     def test_disallowed_tool_is_rejected(self):
         result = self.agent.execute_tool("shell", {"command": "echo unsafe"})
