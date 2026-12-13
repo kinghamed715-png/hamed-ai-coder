@@ -30,6 +30,7 @@ The agent loads the project's root `.env` automatically when `python-dotenv` is 
 - Store request claims in SQLite so separate agent instances/processes sharing the same database can detect an identical request already being processed or recently completed. Pending claims use a 180-second lease.
 - Configure SQLite with WAL journaling, a 10-second busy timeout, foreign-key enforcement, and FULL synchronous durability.
 - Commit each local tool operation and its audit record in the same transaction, so an audit-write failure rolls back the associated change.
+- For chat-driven tool calls, commit the tool effect, audit entry, both chat-history messages, and request completion marker in one SQLite transaction. A failure to persist any part rolls back the whole turn.
 
 ## Autonomy and safety boundary
 
@@ -41,6 +42,6 @@ Routine local actions in the allowlist execute without asking each time. This is
 python -m unittest tests.test_personal_agent -v
 ```
 
-Concurrency and recovery note: SQLite request claims coordinate separate processes that share this database. A pending claim expires after 180 seconds so a crashed worker does not block a request forever. There remains a narrow crash window after a tool transaction commits but before the chat request is marked completed; a retry after lease expiry could repeat that tool action. Full crash-proof exactly-once execution requires committing the tool effect, audit entry, chat messages, and request completion in one transaction; that is the next hardening step. WAL improves reader/writer coexistence, while SQLite still serializes writers.
+Concurrency and recovery note: SQLite request claims coordinate separate processes that share this database. A pending claim expires after 180 seconds so a crashed worker does not block a request forever. Chat-driven local actions now share one transaction with their audit entry, conversation history, and request-completion marker. If the process stops before that transaction commits, SQLite rolls back all of those changes; after the 180-second pending lease expires, a retry can safely claim and run the request again. The external model call itself is not transactional, so a crash during a model request can still lead to a second API call, but no local tool effect is committed before the atomic database transaction. WAL improves reader/writer coexistence, while SQLite still serializes writers.
 
-Version: 0.1.3 — persistent cross-process request claims and replay protection.
+Version: 0.1.4 — atomic chat action, audit, history, and request completion.
