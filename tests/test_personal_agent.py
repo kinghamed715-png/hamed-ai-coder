@@ -1,5 +1,8 @@
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+import requests
 from unittest.mock import patch
 from pathlib import Path
 
@@ -95,6 +98,46 @@ class PersonalAgentTests(unittest.TestCase):
         self.assertIn("429", first["args"]["message"])
         self.assertIn("موقتاً متوقف", second["args"]["message"])
         self.assertEqual(post.call_count, 1)
+
+    def test_rate_limit_accepts_http_date_retry_after(self):
+        self.agent.api_key = "test-key"
+        retry_at = datetime.now(timezone.utc) + timedelta(seconds=90)
+        response = type("Response", (), {
+            "status_code": 429,
+            "headers": {"Retry-After": format_datetime(retry_at, usegmt=True)},
+            "json": lambda self: {"error": {"message": "rate limited"}},
+        })()
+        with patch("personal_agent.core.requests.post", return_value=response):
+            result = self.agent._call_model("سلام")
+        self.assertIn("429", result["args"]["message"])
+        self.assertGreater(self.agent._api_cooldown_until, 0)
+
+    def test_oversized_http_response_is_rejected_before_json_parse(self):
+        self.agent.api_key = "test-key"
+        response = type("Response", (), {
+            "status_code": 200,
+            "headers": {},
+            "text": "x" * 65537,
+            "json": lambda self: (_ for _ in ()).throw(AssertionError("must not parse")),
+            "raise_for_status": lambda self: None,
+        })()
+        with patch("personal_agent.core.requests.post", return_value=response):
+            result = self.agent._call_model("سلام")
+        self.assertIn("بیش از حد مجاز", result["args"]["message"])
+
+    def test_http_exception_details_are_not_exposed(self):
+        self.agent.api_key = "test-key"
+        with patch("personal_agent.core.requests.post",
+                   side_effect=requests.RequestException("Bearer secret-value")):
+            result = self.agent._call_model("سلام")
+        self.assertNotIn("secret-value", result["args"]["message"])
+        self.assertIn("ناموفق", result["args"]["message"])
+
+    def test_oversized_user_message_is_rejected_without_model_call(self):
+        with patch.object(self.agent, "_call_model") as model_call:
+            result = self.agent.chat("x" * 4001)
+        self.assertIn("۴۰۰۰", result)
+        model_call.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
