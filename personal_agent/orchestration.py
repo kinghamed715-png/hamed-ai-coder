@@ -131,7 +131,14 @@ class PersonalHubOrchestrator:
         results: list[ActionResult | None] = [None] * len(actions)
         reads: list[tuple[int, Action, Adapter]] = []
         writes: list[tuple[int, Action, Adapter]] = []
-        seen_ids: set[str] = set()
+        valid_ids = [
+            action.action_id for action in actions
+            if isinstance(action, Action)
+            and isinstance(action.action_id, str)
+            and action.action_id.strip()
+            and len(action.action_id) <= 128
+        ]
+        duplicate_ids = {item for item in valid_ids if valid_ids.count(item) > 1}
 
         for index, action in enumerate(actions):
             invalid = self._validate(action)
@@ -140,12 +147,11 @@ class PersonalHubOrchestrator:
                     getattr(action, "action_id", "unknown"),
                     getattr(action, "provider", "unknown"), "rejected", reason=invalid)
                 continue
-            if action.action_id in seen_ids:
+            if action.action_id in duplicate_ids:
                 results[index] = ActionResult(
                     action.action_id, action.provider, "rejected",
                     reason="duplicate_action_id")
                 continue
-            seen_ids.add(action.action_id)
             if self.registry.get(action.provider) is None:
                 results[index] = ActionResult(action.action_id, action.provider,
                                               "unavailable", reason="unknown_provider")

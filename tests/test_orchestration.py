@@ -111,7 +111,7 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0].status, "rejected")
         self.assertEqual(result[0].reason, "unsupported_operation")
 
-    async def test_duplicate_action_ids_do_not_bypass_sensitive_gate(self):
+    async def test_all_duplicate_action_ids_are_rejected(self):
         registry = IntegrationRegistry()
         calls = []
 
@@ -125,8 +125,8 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
             Action("same", "github", "publish", {"x": 1}),
             Action("same", "github", "delete", {"x": 2}),
         ], approved_action_ids={"same"})
-        self.assertEqual(result[0].status, "approval_required")
-        self.assertEqual(result[1].reason, "duplicate_action_id")
+        self.assertTrue(all(x.status == "rejected" for x in result))
+        self.assertTrue(all(x.reason == "duplicate_action_id" for x in result))
         self.assertEqual(calls, [])
 
     async def test_malformed_operation_and_action_id_are_rejected(self):
