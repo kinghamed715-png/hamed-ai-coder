@@ -124,9 +124,18 @@ class OrchestratorTests(unittest.IsolatedAsyncioTestCase):
         result = await runner.execute([
             Action("same", "github", "publish", {"x": 1}),
             Action("same", "github", "delete", {"x": 2}),
-        ], approved_action_ids=set())
-        self.assertTrue(all(x.status == "approval_required" for x in result))
+        ], approved_action_ids={"same"})
+        self.assertEqual(result[0].status, "approval_required")
+        self.assertEqual(result[1].reason, "duplicate_action_id")
         self.assertEqual(calls, [])
+
+    async def test_malformed_operation_and_action_id_are_rejected(self):
+        result = await PersonalHubOrchestrator().execute([
+            Action("a1", "github", [], {}),
+            Action(None, "github", "read", {}),
+        ])
+        self.assertEqual(result[0].reason, "unsupported_operation")
+        self.assertEqual(result[1].reason, "invalid_action_id")
 
 
 if __name__ == "__main__":

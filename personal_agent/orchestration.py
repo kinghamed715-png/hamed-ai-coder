@@ -99,9 +99,11 @@ class PersonalHubOrchestrator:
     def _validate(action: Action) -> str | None:
         if not isinstance(action, Action):
             return "invalid_action_type"
-        if not action.action_id or len(action.action_id) > 128:
+        if not isinstance(action.action_id, str) or not action.action_id.strip() or len(action.action_id) > 128:
             return "invalid_action_id"
-        if action.operation not in ALLOWED_OPERATIONS:
+        if not isinstance(action.provider, str) or not action.provider.strip():
+            return "invalid_provider"
+        if not isinstance(action.operation, str) or action.operation not in ALLOWED_OPERATIONS:
             return "unsupported_operation"
         if not isinstance(action.payload, Mapping):
             return "invalid_payload"
@@ -122,10 +124,14 @@ class PersonalHubOrchestrator:
             raise TypeError("actions must be a list or tuple.")
         if len(actions) > 100:
             raise ValueError("A plan may contain at most 100 actions.")
+        if not isinstance(approved_action_ids, (set, frozenset)) or any(
+                not isinstance(item, str) for item in approved_action_ids):
+            raise TypeError("approved_action_ids must be a set of strings.")
 
         results: list[ActionResult | None] = [None] * len(actions)
         reads: list[tuple[int, Action, Adapter]] = []
         writes: list[tuple[int, Action, Adapter]] = []
+        seen_ids: set[str] = set()
 
         for index, action in enumerate(actions):
             invalid = self._validate(action)
@@ -134,6 +140,12 @@ class PersonalHubOrchestrator:
                     getattr(action, "action_id", "unknown"),
                     getattr(action, "provider", "unknown"), "rejected", reason=invalid)
                 continue
+            if action.action_id in seen_ids:
+                results[index] = ActionResult(
+                    action.action_id, action.provider, "rejected",
+                    reason="duplicate_action_id")
+                continue
+            seen_ids.add(action.action_id)
             if self.registry.get(action.provider) is None:
                 results[index] = ActionResult(action.action_id, action.provider,
                                               "unavailable", reason="unknown_provider")
